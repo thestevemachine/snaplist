@@ -10,6 +10,7 @@ import {
 export const digest = (value: unknown) =>
   createHash("sha256").update(JSON.stringify(value)).digest("hex");
 export interface Adapter {
+  useSource?(listing: Listing, backup?: Backup, note?: (message: string) => void): void;
   read(id: string): Promise<Listing>;
   backup(row: Row, account: string): Promise<Backup>;
   assertSnapshot?(backup: Backup): Promise<void>;
@@ -84,6 +85,10 @@ export async function advance(
   )
     return;
   try {
+    adapter.useSource?.(row.listing, row.backup, (note) => {
+      if (!row.history.some(entry => entry.note === note))
+        row.history.push({ at: new Date().toISOString(), phase: row.phase, note });
+    });
     if (row.phase === "selected") {
       const fresh = await adapter.read(row.listing.id);
       const reasons = exclusions(fresh, job.seller, row.targetCents);
@@ -116,6 +121,10 @@ export async function advance(
       }
       await repo.save(job);
     }
+    if (row.backup) adapter.useSource?.(row.listing, row.backup, (note) => {
+      if (!row.history.some(entry => entry.note === note))
+        row.history.push({ at: new Date().toISOString(), phase: row.phase, note });
+    });
     if (row.phase === "backed_up") {
       if (adapter.prepare && !row.outgoing) {
         row.outgoing = await adapter.prepare(row.backup!, row.targetCents);

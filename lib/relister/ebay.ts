@@ -2,6 +2,7 @@ import { tradingCall, assertTradingSuccess, list, xml } from "../ebay/trading";
 import { sellerAccessToken } from "../ebay/session";
 import { type Listing, type Payload } from "./domain";
 import { regulatoryPayload } from "./regulatory";
+import { missingRequiredData } from "./required-data";
 type Data = Record<string, any>;
 const money = (x: any) => {
   const s = String(x?.["#text"] ?? x ?? "");
@@ -132,25 +133,9 @@ export function availableQuantity(i: Data): number | null {
 }
 export function publicationPayload(i: Data): Payload {
   // First supported contract: single-item GTC listings using seller policies.
-  const required = [
-    "Title",
-    "Description",
-    "SKU",
-    "ConditionID",
-    "Country",
-    "Location",
-    "PostalCode",
-    "DispatchTimeMax",
-  ];
-  if (
-    required.some((k) => !String(i[k] ?? "").trim()) ||
-    !i.PrimaryCategory?.CategoryID ||
-    !i.ItemSpecifics?.NameValueList ||
-    !i.SellerProfiles?.SellerShippingProfile?.ShippingProfileID ||
-    !i.SellerProfiles?.SellerReturnProfile?.ReturnProfileID ||
-    !i.SellerProfiles?.SellerPaymentProfile?.PaymentProfileID
-  )
-    throw Error("Pflichtdaten/Verkaufsrichtlinien fehlen.");
+  const missing = missingRequiredData(i);
+  if (missing.length)
+    throw Error(`Pflichtdaten/Verkaufsrichtlinien fehlen: ${missing.join(", ")}. Bitte diese Angaben prüfen.`);
   const unsupported = [
     ...(i.ListingDuration !== "GTC" ? ["ListingDuration"] : []),
     ...[

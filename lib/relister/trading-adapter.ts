@@ -5,6 +5,7 @@ import { uploadOnePhoto } from "../ebay/photo-upload";
 import { availableQuantity, normalize, publicationPayload } from "./ebay";
 import { fetchImage } from "./images";
 import { secureBackup, restoreImages, type BackupStorage } from "./backup";
+import { completeRequiredData, profileFields, type RequiredDataSource } from "./required-data";
 import {
   digest,
   TemporaryError,
@@ -103,6 +104,11 @@ const settings = (raw: RawItem) =>
   );
 export class TradingAdapter implements Adapter {
   private mismatches: string[] = [];
+  private sources = new Map<string, RequiredDataSource>();
+  useSource(listing: Listing, backup?: Backup, note?: (message: string) => void) {
+    if (listing.seller !== this.seller) throw Error("Kontokonflikt bei gespeicherten Artikeldaten.");
+    this.sources.set(listing.id, { listing, backup, note });
+  }
   comparisonDetails() {
     return this.mismatches;
   }
@@ -118,6 +124,7 @@ export class TradingAdapter implements Adapter {
     ) => Promise<string>,
     private download: typeof fetchImage = fetchImage,
     private improveTitle: (title: string) => Promise<string> = async (title) => title,
+    private defaults?: (raw: RawItem) => Promise<RawItem>,
   ) {}
   private async raw(id: string) {
     if (!/^\d{6,20}$/.test(id)) throw Error("Ungültige Artikelnummer.");
@@ -132,7 +139,19 @@ export class TradingAdapter implements Adapter {
       r.Item.Site !== "Germany"
     )
       throw Error("Verkäufer/Marktplatz stimmt nicht überein.");
-    return r.Item as RawItem;
+    const source = this.sources.get(id);
+    let item = completeRequiredData(r.Item as RawItem, source);
+    if (this.defaults && (!String(item.DispatchTimeMax ?? "").trim() ||
+        profileFields.some(([kind, field]) => !String(item.SellerProfiles?.[kind]?.[field] ?? "").trim()))) {
+      const before = item;
+      item = await this.defaults(item);
+      const added = [...profileFields.map(([kind, field]) => ({
+        name: field, before: before.SellerProfiles?.[kind]?.[field], after: item.SellerProfiles?.[kind]?.[field],
+      })), { name: "DispatchTimeMax", before: before.DispatchTimeMax, after: item.DispatchTimeMax }]
+        .filter(field => !String(field.before ?? "").trim() && String(field.after ?? "").trim()).map(field => field.name);
+      if (added.length) source?.note?.(`Fehlende Angaben aus den aktuellen eBay-Verkaufsrichtlinien ergänzt: ${added.join(", ")}.`);
+    }
+    return item;
   }
   async read(id: string) {
     const raw = await this.raw(id),
