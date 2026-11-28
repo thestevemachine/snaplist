@@ -9,11 +9,11 @@ vi.mock("../../lib/relister/store", () => ({ enabled: m.enabled }));
 vi.mock("../../lib/relister/worker", () => ({ relisterRetention: {}, relisterTick: {}, wakeRelister: m.wake }));
 import { PUT } from "../../app/api/inngest/route";
 beforeEach(() => { vi.clearAllMocks(); m.enabled.mockReturnValue(true); m.put.mockResolvedValue(new Response("registered", { status: 200 })); });
-it("wakes only previously queued database work after successful function registration", async () => {
+it("registers functions without starting queued work", async () => {
   expect((await PUT(new Request("https://snaplist.test/api/inngest") as Parameters<typeof PUT>[0], {} as Parameters<typeof PUT>[1]) as Response).status).toBe(200);
-  expect(m.after).toHaveBeenCalledOnce();
-  await m.after.mock.calls[0][0]();
-  expect(m.wake).toHaveBeenCalledOnce();
+  expect(m.put).toHaveBeenCalledOnce();
+  expect(m.after).not.toHaveBeenCalled();
+  expect(m.wake).not.toHaveBeenCalled();
 });
 it("does not enqueue work when registration was rejected", async () => {
   m.put.mockResolvedValue(new Response("rejected", { status: 401 }));

@@ -28,6 +28,7 @@ vi.mock("../../lib/accounts/server", () => ({
 }));
 import { relisterTick, wakeRelister } from "../../lib/relister/worker";
 const tick = relisterTick as unknown as {
+  config: { triggers: unknown[] };
   handler: (x: any) => Promise<unknown>;
 };
 const steps = () => ({
@@ -104,4 +105,14 @@ it("does not report a background runner ready without a production event key", a
   vi.stubEnv("INNGEST_EVENT_KEY", "");
   await expect(wakeRelister()).resolves.toBe(false);
   expect(m.send).not.toHaveBeenCalled();
+});
+
+it("starts only from requested work, with no periodic trigger", () => {
+  expect(tick.config.triggers).toEqual([{ event: "relister/work.requested" }]);
+});
+it("never schedules a stale catalog refresh when idle", async () => {
+  const step = steps();
+  await tick.handler({ step });
+  expect(step.run.mock.calls.map(([id]) => id)).toEqual(["pending-syncs-0", "pending-jobs-0"]);
+  expect(m.sync).not.toHaveBeenCalled();
 });
