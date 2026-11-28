@@ -116,8 +116,7 @@ async function handle(req: NextRequest) {
       return NextResponse.json({ ok: false }, { status: 403 });
     const body = await req.json();
     if (body.action === "advance") {
-      if (backgroundReady()) {
-        await wakeRelister();
+      if (backgroundReady() && await wakeRelister()) {
         return NextResponse.json({ ok: true });
       }
       await syncStep(account.id);
@@ -125,7 +124,6 @@ async function handle(req: NextRequest) {
         (j) =>
           j.confirmed &&
           !j.paused &&
-          j.mode !== "live" &&
           j.rows.some(
             (r) =>
               !["completed", "review", "skipped"].includes(r.phase) &&

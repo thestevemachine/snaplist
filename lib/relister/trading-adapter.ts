@@ -75,6 +75,9 @@ const policyComparable = (value: any, other: any): any => {
   if (same("SellerShippingProfile", "ShippingProfileID")) {
     delete result.ShippingDetails;
     delete result.ShipToLocations;
+    // Handling time is part of this same shipping policy too. GetItem can
+    // return a generated/default value that differs from the Add request.
+    delete result.DispatchTimeMax;
   }
   if (same("SellerReturnProfile", "ReturnProfileID"))
     delete result.ReturnPolicy;

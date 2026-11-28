@@ -119,7 +119,6 @@ export default function ReLister() {
         (j: Job) =>
           j.confirmed &&
           !j.paused &&
-          j.mode !== "live" &&
           j.rows.some(
             (r) =>
               !["completed", "review", "skipped"].includes(r.phase) &&

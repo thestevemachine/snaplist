@@ -255,6 +255,25 @@ it.each([
   );
 });
 
+it("compares handling time through the identical shipping policy, not GetItem's generated copy", async () => {
+  const { adapter, payload, state } = fixture();
+  state.newItem.DispatchTimeMax = "0";
+  expect(payload.DispatchTimeMax).toBe("2");
+  const backup = { payload, settingsSnapshot: { SellerProfiles: payload.SellerProfiles } } as any;
+  expect(await adapter.compare("100000000002", backup, 4999, payload)).toBe(true);
+  expect(adapter.comparisonDetails()).toEqual([]);
+  state.newItem.SellerProfiles.SellerShippingProfile.ShippingProfileID = "different";
+  expect(await adapter.compare("100000000002", backup, 4999, payload)).toBe(false);
+  expect(adapter.comparisonDetails()).toContain("Angebot.SellerProfiles.SellerShippingProfile.ShippingProfileID");
+});
+
+it("does not ignore handling time when a shipping policy is absent", async () => {
+  const { adapter, payload, state } = fixture();
+  state.newItem.DispatchTimeMax = "0";
+  delete (state.newItem as any).SellerProfiles.SellerShippingProfile;
+  expect((await adapter.read("100000000002")).blockingReason).toContain("ShippingProfileID");
+});
+
 it("full real-adapter code path backs bytes, restores EPS, verifies, ends once, creates once and compares", async () => {
   const f = fixture(),
     files = new Map<string, Buffer>();

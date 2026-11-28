@@ -12,11 +12,13 @@ export function backgroundReady() {
 }
 // The database remains authoritative; cron recovers failed notifications.
 export async function wakeRelister() {
-  if (!backgroundReady()) return;
+  if (!backgroundReady()) return false;
   try {
     await inngest.send({ name: "relister/work.requested", data: {} });
+    return true;
   } catch {
     console.warn("relister-wakeup-deferred");
+    return false;
   }
 }
 async function scheduleStaleCatalogSyncs() {
@@ -131,8 +133,6 @@ export const relisterTick = inngest.createFunction(
         if (error) throw Error("Sync-Warteschlange nicht verfügbar.");
         return (data ?? []).map((r) => r.account_id);
       });
-      for (const id of syncIds)
-        await step.run(`sync-${round}-${id}`, () => syncStep(id));
       const ids = await step.run(`pending-jobs-${round}`, async () => {
         const { data, error } = await accountDb()
           .from("relister_jobs")
@@ -144,9 +144,19 @@ export const relisterTick = inngest.createFunction(
         return (data ?? []).map((r) => r.id);
       });
       if (!syncIds.length && !ids.length) return { idle: true };
+      let progressed = false, waiting = false;
       for (const id of ids)
-        await step.run(`job-${round}-${id}`, () => processJob(id));
-      await step.sleep(`pace-${round}`, "30s");
+      {
+        const result = await step.run(`job-${round}-${id}`, () => processJob(id));
+        progressed ||= result === "advanced";
+        waiting ||= result === "waiting";
+      }
+      // Live work takes precedence over the ten-item catalog detail scan.
+      if (!progressed)
+        for (const id of syncIds)
+          await step.run(`sync-${round}-${id}`, () => syncStep(id));
+      if (!progressed && !waiting && !syncIds.length) return { idle: true };
+      await step.sleep(`pace-${round}`, progressed ? "1s" : "5s");
     }
     if (!backgroundReady()) return { continued: false };
     await step.sendEvent("continue-work", {

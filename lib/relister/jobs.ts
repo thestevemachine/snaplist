@@ -65,7 +65,7 @@ export async function processJob(id: string) {
     owner = randomUUID();
   const claim = await db.rpc("relister_claim", { p_job: id, p_owner: owner });
   if (claim.error) throw Error("Hintergrundsperre nicht verfügbar.");
-  if (!claim.data) return;
+  if (!claim.data) return "waiting" as const;
   try {
     const { data, error } = await db
       .from("relister_jobs")
@@ -107,7 +107,7 @@ export async function processJob(id: string) {
         row.error =
           "Kontozugang nicht verfügbar. Auftrag pausiert; bereits beendete Artikel bleiben sichtbar.";
       await repo.save(job);
-      return;
+      return "idle" as const;
     }
     for (const row of job.rows) {
       if (
@@ -117,17 +117,36 @@ export async function processJob(id: string) {
         row.error = undefined;
     }
     // One article per invocation bounds runtime; the cron picks up remaining rows.
-    const row = job.rows.find(
+    // Recheck an already-created item after the policy-comparison repair.
+    // Keep its UUID/new ID and never send it through end/create again.
+    const recoveryNote = "Nachprüfung der Bearbeitungszeit erneut angefordert; vorhandene neue Artikelnummer bleibt erhalten.";
+    const recovery = !job.paused && job.mode === "live" ? job.rows.find(r =>
+      r.phase === "review" && r.newId && r.backup && r.outgoing && r.createAttempted === true &&
+      r.error === "Nachprüfung abweichend: Angebot.DispatchTimeMax." &&
+      !r.history.some(entry => entry.note === recoveryNote),
+    ) : undefined;
+    if (recovery) {
+      recovery.phase = "created";
+      recovery.error = undefined;
+      recovery.nextAttemptAt = undefined;
+      recovery.history.push({ at: new Date().toISOString(), phase: "created", note: recoveryNote });
+      await repo.save(job);
+    }
+    const eligible = job.rows.filter(
       (r) =>
         !["completed", "review", "skipped"].includes(r.phase) &&
         !(job.mode === "dry-run" && r.phase === "ready") &&
         (!job.paused ||
           ["end_requested", "ended", "create_requested", "created"].includes(
             r.phase,
-          )) &&
-        (!r.nextAttemptAt || r.nextAttemptAt <= Date.now()),
+          )),
     );
-    if (row) await advance(job, row, adapter, repo);
+    const row = recovery ?? eligible.find(r => !r.nextAttemptAt || r.nextAttemptAt <= Date.now());
+    if (row) {
+      await advance(job, row, adapter, repo);
+      return "advanced" as const;
+    }
+    return eligible.length ? "waiting" as const : "idle" as const;
   } finally {
     await db
       .from("relister_claims")
