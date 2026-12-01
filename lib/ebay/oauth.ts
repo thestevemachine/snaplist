@@ -1,3 +1,4 @@
+import { MODERN_EBAY_SCOPES } from "./modern";
 import { boundedFetch } from "@/lib/network";
 // eBay OAuth: authorize URL, code exchange, and token refresh.
 // Ported from _get_oauth_code / _exchange_code / _refresh_token in the script.
@@ -23,13 +24,13 @@ export interface TokenResponse {
 // Step 1: the URL we send the user to so they can authorize the app.
 // `redirect_uri` is the RuName (per eBay's flow); the RuName's configured
 // "auth accepted URL" is what the browser actually returns to.
-export function buildAuthorizeUrl(state: string): string {
+export function buildAuthorizeUrl(state: string, modern = false): string {
   const creds = getEbayCreds();
   const params = new URLSearchParams({
     client_id: creds.clientId,
     redirect_uri: creds.ruName,
     response_type: "code",
-    scope: EBAY_SCOPES,
+    scope: modern ? [...new Set([...EBAY_SCOPES.split(" "), ...MODERN_EBAY_SCOPES])].join(" ") : EBAY_SCOPES,
     state,
   });
   return `${EBAY_OAUTH_URL}?${params.toString()}`;
@@ -110,6 +111,7 @@ export function refreshAccessToken(
   return postToken(creds, {
     grant_type: "refresh_token",
     refresh_token: refreshToken,
-    scope: EBAY_SCOPES,
+    // Retain the scopes actually granted to this refresh token. Requesting
+    // newly added scopes here would invalidate existing seller connections.
   });
 }
