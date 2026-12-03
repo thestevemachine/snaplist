@@ -129,3 +129,13 @@ it.each([
 ])("rejects unsafe legacy-image variants %s", (url) =>
   expect(() => checkedImageUrl(url)).toThrow(),
 );
+it("loads only the first 25 summaries without starting full checks or relisting", async () => {
+  mock.call.mockClear();
+  mock.call.mockImplementation(async (_t:string, call:string,body:string) => call === "GetUser"
+    ? { User: { UserID: "seller" } }
+    : { ActiveList: { PaginationResult: { TotalNumberOfPages: "100" }, ItemArray: { Item: Array.from({length:25},(_,i)=>({ItemID:String(100000+i),Title:"Frame",PictureDetails:{GalleryURL:"https://i.ebayimg.com/example.jpg"}})) } } });
+  const rows=await (await reader()).first25();
+  expect(rows).toHaveLength(25);expect(rows[0].catalogOnly).toBe(true);expect(rows[0].thumbnail).toContain("ebayimg.com");
+  expect(mock.call.mock.calls.map(c=>c[1])).toEqual(["GetUser","GetMyeBaySelling"]);
+  expect(mock.call.mock.calls[1][2]).toContain("<EntriesPerPage>25</EntriesPerPage><PageNumber>1</PageNumber>");
+});

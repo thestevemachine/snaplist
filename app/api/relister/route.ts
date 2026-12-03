@@ -1,3 +1,4 @@
+import { withDeadline } from "@/lib/network";
 import { randomUUID } from "node:crypto";
 import { after, NextRequest, NextResponse } from "next/server";
 import { withAccount, sameOrigin, accountDb } from "@/lib/accounts/server";
@@ -15,7 +16,6 @@ import {
 } from "@/lib/relister/store";
 import { preview, processJob } from "@/lib/relister/jobs";
 import { reader } from "@/lib/relister/ebay";
-import { syncStep } from "@/lib/relister/sync";
 import { exclusions, reducedPrice, type Job } from "@/lib/relister/domain";
 import { sampleListing } from "@/lib/relister/simulation";
 import { backgroundReady, wakeRelister } from "@/lib/relister/worker";
@@ -116,36 +116,26 @@ async function handle(req: NextRequest) {
       return NextResponse.json({ ok: false }, { status: 403 });
     const body = await req.json();
     if (body.action === "advance") {
-      if (backgroundReady() && await wakeRelister()) {
-        return NextResponse.json({ ok: true });
-      }
-      await syncStep(account.id);
-      const next = (await jobs(account.id)).find(
-        (j) =>
-          j.confirmed &&
-          !j.paused &&
-          j.rows.some(
-            (r) =>
-              !["completed", "review", "skipped"].includes(r.phase) &&
-              !(j.mode === "dry-run" && r.phase === "ready"),
-          ),
-      );
-      if (next) await processJob(next.id);
+      if (typeof body.id !== "string") throw Error("Auftrag fehlt.");
+      const job = await getJob(account.id, body.id);
+      if (!job.confirmed || job.paused) throw Error("Auftrag nicht freigegeben.");
+      await processJob(job.id);
       return NextResponse.json({ ok: true });
     }
     if (body.action === "sync") {
+      const count = await withDeadline(45_000, async () => {
       const ebay = await reader();
-      const queued = await accountDb()
-        .from("relister_sync")
-        .upsert({
-          account_id: account.id,
-          seller: ebay.seller,
-          document: { stage: "pages", page: 1, items: [], cursor: 0 },
-          pending: true,
-        });
-      if (queued.error) throw Error("Sync-Auftrag nicht gespeichert.");
-      await wakeRelister();
-      return NextResponse.json({ ok: true });
+      const listings = await ebay.first25();
+      await saveCatalog(account.id, ebay.seller, listings);
+      const saved = await accountDb().from("relister_sync").upsert({
+        account_id: account.id, seller: ebay.seller, pending: false,
+        document: { stage: "done", page: 1, items: [], cursor: listings.length },
+        updated_at: new Date().toISOString(),
+      });
+      if (saved.error) throw Error("Abrufstatus nicht gespeichert.");
+      return listings.length;
+      });
+      return NextResponse.json({ ok: true, count });
     }
     if (body.action === "demo") {
       await saveCatalog(
@@ -199,7 +189,7 @@ async function handle(req: NextRequest) {
           } catch {
             console.warn("relister-initial-processing-deferred");
           }
-          await wakeRelister();
+          await wakeRelister(job.id);
         });
         return NextResponse.json({ ok: true, job: { ...job, confirmed: true } });
       }
@@ -208,7 +198,7 @@ async function handle(req: NextRequest) {
         job.confirmed = true;
       }
       await insert(job);
-      await wakeRelister();
+      await wakeRelister(job.id);
       return NextResponse.json({ ok: true, job });
     }
     if (body.action === "retry-review") {
@@ -244,7 +234,7 @@ async function handle(req: NextRequest) {
         retry.mode = "dry-run";
         retry.confirmed = true;
         await insert(retry);
-        await wakeRelister();
+        await wakeRelister(retry.id);
         return NextResponse.json({ ok: true, job: retry });
       }
       for (const row of rows) {
@@ -266,7 +256,7 @@ async function handle(req: NextRequest) {
         });
       }
       await repository(account.id).save(job);
-      await wakeRelister();
+      await wakeRelister(job.id);
       return NextResponse.json({ ok: true, job });
     }
     if (["confirm", "pause", "resume"].includes(body.action)) {
@@ -310,7 +300,7 @@ async function handle(req: NextRequest) {
             throw Error(
               "Auftragsfreigabe fehlgeschlagen. Bitte Vorschau erneut laden.",
             );
-          await wakeRelister();
+          await wakeRelister(job.id);
           return NextResponse.json({ ok: true });
         }
         if (job.mode !== "simulation")
@@ -318,7 +308,7 @@ async function handle(req: NextRequest) {
         job.confirmed = true;
       } else job.paused = body.action === "pause";
       await command(account.id, job.id, body.action);
-      if (body.action !== "pause") await wakeRelister();
+      if (body.action !== "pause") await wakeRelister(job.id);
       return NextResponse.json({ ok: true, job });
     }
     return NextResponse.json(

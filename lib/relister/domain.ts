@@ -1,5 +1,6 @@
 // No tokens, credentials or arbitrary response objects are part of this model.
 export type Listing = {
+  catalogOnly?: boolean;
   id: string;
   seller: string;
   site: string;

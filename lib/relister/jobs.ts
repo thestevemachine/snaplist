@@ -74,6 +74,9 @@ export async function processJob(id: string) {
       .single();
     if (error || !data) throw Error("Auftrag nicht verfügbar.");
     const job = data.document as Job;
+    if (job.paused && !job.rows.some(row =>
+      ["end_requested", "ended", "create_requested", "created"].includes(row.phase)))
+      return "idle" as const;
     // Background workers never borrow the owner's eBay identity.
     if (job.mode === "live" && process.env.RELISTER_LIVE_ENABLED !== "true")
       throw Error("Live-Pilot nicht freigegeben.");
@@ -116,7 +119,7 @@ export async function processJob(id: string) {
       )
         row.error = undefined;
     }
-    // One article per invocation bounds runtime; the cron picks up remaining rows.
+    // One article per invocation bounds runtime; scoped events continue this same job.
     // Recheck an already-created item after the policy-comparison repair.
     // Keep its UUID/new ID and never send it through end/create again.
     const recoveryNote = "Nachprüfung der Bearbeitungszeit erneut angefordert; vorhandene neue Artikelnummer bleibt erhalten.";

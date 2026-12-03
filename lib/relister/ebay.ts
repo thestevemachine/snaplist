@@ -35,6 +35,17 @@ export async function reader() {
         )
       ).Item as Data;
     },
+    async first25(): Promise<Listing[]> {
+      const r = await call("GetMyeBaySelling",
+        "<ActiveList><Include>true</Include><Sort>StartTime</Sort><Pagination><EntriesPerPage>25</EntriesPerPage><PageNumber>1</PageNumber></Pagination></ActiveList>");
+      const pages = Number(r.ActiveList?.PaginationResult?.TotalNumberOfPages);
+      if (!Number.isSafeInteger(pages) || pages < 0) throw Error("Unvollständige Angebotsliste.");
+      // Loading the selection list does not run 25 full image/risk checks.
+      // Each selected source is still fully checked by the existing engine before ending it.
+      return list<Data>(r.ActiveList?.ItemArray?.Item).slice(0, 25).map(raw => ({
+        ...normalize(raw, seller), catalogOnly: true,
+      }));
+    },
     async oldest(): Promise<string> {
       let page = 1,
         pages = 1;
@@ -118,7 +129,7 @@ export function normalize(i: Data, seller: string): Listing {
     ...(Number.isFinite(money(i.ListingDetails?.BestOfferAutoAcceptPrice))
       ? { autoAcceptCents: money(i.ListingDetails.BestOfferAutoAcceptPrice) }
       : {}),
-    thumbnail: list<string>(i.PictureDetails?.PictureURL)[0],
+    thumbnail: list<string>(i.PictureDetails?.PictureURL)[0] ?? i.PictureDetails?.GalleryURL,
     firstSeen: new Date().toISOString(),
     predecessors: [],
   };

@@ -1,4 +1,3 @@
-import { syncStep } from "./sync";
 import { inngest } from "../cloud/inngest";
 import { accountDb } from "../accounts/server";
 import { processJob } from "./jobs";
@@ -11,10 +10,11 @@ export function backgroundReady() {
   );
 }
 // Only explicit user actions queue work; idle catalogs are never refreshed here.
-export async function wakeRelister() {
+export async function wakeRelister(jobId: string) {
+  if (!/^[a-f0-9-]{36}$/i.test(jobId)) return false;
   if (!backgroundReady()) return false;
   try {
-    await inngest.send({ name: "relister/work.requested", data: {} });
+    await inngest.send({ name: "relister/work.requested", data: { jobId } });
     return true;
   } catch {
     console.warn("relister-wakeup-deferred");
@@ -68,47 +68,18 @@ export const relisterTick = inngest.createFunction(
     retries: 3,
     triggers: [{ event: "relister/work.requested" }],
   },
-  async ({ step }) => {
+  async ({ step, event }) => {
+    const jobId = event.data?.jobId;
+    // Legacy, unscoped wakeups must never revive another persisted job.
+    if (typeof jobId !== "string" || !/^[a-f0-9-]{36}$/i.test(jobId)) return { idle: true };
     for (let round = 0; round < 20; round++) {
-      const syncIds = await step.run(`pending-syncs-${round}`, async () => {
-        const { data, error } = await accountDb()
-          .from("relister_sync")
-          .select("account_id")
-          .eq("pending", true)
-          .order("updated_at")
-          .limit(10);
-        if (error) throw Error("Sync-Warteschlange nicht verfügbar.");
-        return (data ?? []).map((r) => r.account_id);
-      });
-      const ids = await step.run(`pending-jobs-${round}`, async () => {
-        const { data, error } = await accountDb()
-          .from("relister_jobs")
-          .select("id")
-          .eq("pending", true)
-          .order("updated_at", { ascending: true })
-          .limit(50);
-        if (error) throw Error("Auftragsliste nicht verfügbar.");
-        return (data ?? []).map((r) => r.id);
-      });
-      if (!syncIds.length && !ids.length) return { idle: true };
-      let progressed = false, waiting = false;
-      for (const id of ids)
-      {
-        const result = await step.run(`job-${round}-${id}`, () => processJob(id));
-        progressed ||= result === "advanced";
-        waiting ||= result === "waiting";
-      }
-      // Live work takes precedence over the ten-item catalog detail scan.
-      if (!progressed)
-        for (const id of syncIds)
-          await step.run(`sync-${round}-${id}`, () => syncStep(id));
-      if (!progressed && !waiting && !syncIds.length) return { idle: true };
-      await step.sleep(`pace-${round}`, progressed ? "1s" : "5s");
+      const result = await step.run(`job-${round}-${jobId}`, () => processJob(jobId));
+      if (result === "idle") return { idle: true };
+      await step.sleep(`pace-${round}`, result === "advanced" ? "1s" : "5s");
     }
     if (!backgroundReady()) return { continued: false };
     await step.sendEvent("continue-work", {
-      name: "relister/work.requested",
-      data: {},
+      name: "relister/work.requested", data: { jobId },
     });
     return { continued: true };
   },

@@ -54,6 +54,12 @@ const phaseLabel: Record<Job["rows"][number]["phase"], string> = {
   skipped: "Übersprungen",
 };
 
+const hasPendingRows = (job: Job) => job.confirmed && !job.paused && job.rows.some(row =>
+  !["completed", "review", "skipped"].includes(row.phase) && !(job.mode === "dry-run" && row.phase === "ready"));
+const lastProgress = (job: Job) => Math.max(Date.parse(job.createdAt) || 0,
+  ...job.rows.flatMap(row => row.history.map(entry => Date.parse(entry.at) || 0)));
+const recentWork = (job: Job, now: number) => hasPendingRows(job) && now - lastProgress(job) < 120_000;
+
 function ProgressRing() {
   return <span className="spinner" aria-hidden="true" style={{
     display: "inline-block", borderColor: "currentColor",
@@ -62,6 +68,7 @@ function ProgressRing() {
 }
 
 export default function ReLister() {
+  const [now, setNow] = useState(Date.now());
   const [items, setItems] = useState<Listing[]>([]),
     [seller, setSeller] = useState(""),
     [query, setQuery] = useState(""),
@@ -79,6 +86,7 @@ export default function ReLister() {
     [synced, setSynced] = useState(""),
     [sync, setSync] = useState<any>();
   const advancing = useRef(false);
+  const activeJob = useRef<string | undefined>(undefined);
   const statusVersion = useRef<string | undefined>(undefined);
   const browserRunner = useRef(false);
   const [rowDetails, setRowDetails] = useState<Record<string, {
@@ -96,7 +104,7 @@ export default function ReLister() {
     (row) => ["completed", "review", "skipped"].includes(row.phase),
   ).length ?? 0;
   const rows = useMemo(() => filtered(items, query, "oldest"), [items, query]);
-  const syncing = Boolean(sync?.pending);
+  const syncing = syncRequested;
   const selectedItems = selection
     .map((id) => items.find((item) => item.id === id))
     .filter((item): item is Listing => Boolean(item));
@@ -113,35 +121,22 @@ export default function ReLister() {
     setJobs(data.jobs ?? []);
     setSync(data.sync);
     browserRunner.current = data.runner === "browser";
-    const pending =
-      data.sync?.pending ||
-      (data.jobs ?? []).some(
-        (j: Job) =>
-          j.confirmed &&
-          !j.paused &&
-          j.rows.some(
-            (r) =>
-              !["completed", "review", "skipped"].includes(r.phase) &&
-              !(j.mode === "dry-run" && r.phase === "ready"),
-          ),
-      );
-    if (data.runner === "browser" && pending && !advancing.current) {
+    const pending = (data.jobs ?? []).find((job: Job) => job.id === activeJob.current &&
+      job.confirmed && !job.paused && job.rows.some(row =>
+        !["completed", "review", "skipped"].includes(row.phase) &&
+        !(job.mode === "dry-run" && row.phase === "ready")));
+    if (activeJob.current && !pending) activeJob.current = undefined;
+    if (pending && !advancing.current) {
       advancing.current = true;
       try {
-        const response = await apiPost("/api/relister", { action: "advance" });
+        const response = await apiPost("/api/relister", { action: "advance", id: pending.id });
         const result = await response.json();
         if (!result.ok) throw Error(result.error);
-      } finally {
-        advancing.current = false;
-      }
+      } finally { advancing.current = false; }
     }
   }
-  const hasRunningWork = syncing || [...jobs, ...(currentJob ? [currentJob] : [])].some((job) =>
-    job.confirmed && !job.paused && job.rows.some((row) =>
-      !["completed", "review", "skipped"].includes(row.phase) &&
-      !(job.mode === "dry-run" && row.phase === "ready"),
-    ),
-  );
+  const hasRunningWork = syncing || jobs.some(job => recentWork(job, now)) || Boolean(activeJob.current);
+  const currentStalled = Boolean(currentJob && hasPendingRows(currentJob) && !recentWork(currentJob, now));
 
   useEffect(() => {
     const refresh = () => { void load().catch((error) => setMessage(error.message)); };
@@ -158,12 +153,13 @@ export default function ReLister() {
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
     async function refreshStatus() {
+      setNow(Date.now());
       try {
         if (document.visibilityState === "visible") {
           const response = await fetch("/api/relister?view=status", { cache: "no-store" });
           const data = await response.json();
           if (!data.ok) throw Error(data.error);
-          if (active && (browserRunner.current || statusVersion.current !== data.version)) {
+          if (active && (activeJob.current || browserRunner.current || statusVersion.current !== data.version)) {
             await load();
             statusVersion.current = data.version;
           }
@@ -225,6 +221,9 @@ export default function ReLister() {
       const response = await apiPost("/api/relister", { action, ...extra });
       const data = await response.json();
       if (!data.ok) throw Error(data.error);
+      if (["start", "confirm", "resume", "preview", "retry-review"].includes(action))
+        activeJob.current = data.job?.id ?? (typeof extra.id === "string" ? extra.id : undefined);
+      if (action === "pause" && activeJob.current === extra.id) activeJob.current = undefined;
       if (action === "preview") setPreview(data.job);
       else if (action === "confirm") setPreview(undefined);
       if (action === "start") {
@@ -236,7 +235,7 @@ export default function ReLister() {
       setMessage(
         action === "confirm" || action === "start"
           ? "Auftrag ausdrücklich freigegeben. Die Hintergrundverarbeitung übernimmt."
-          : "Gespeichert.",
+          : action === "sync" ? `${data.count} Angebote geladen. Zum Neueinstellen bitte auswählen und starten.` : "Gespeichert.",
       );
     } catch (e) {
       const message = e instanceof SyntaxError
@@ -262,13 +261,7 @@ export default function ReLister() {
       <h1>Re-Lister</h1>
       <p>
         <strong className="relister-status">
-          {jobs.some(
-            (j) =>
-              j.mode === "live" && j.confirmed && !j.paused &&
-              j.rows.some(
-                (r) => !["completed", "review", "skipped"].includes(r.phase),
-              ),
-          )
+          {jobs.some(job => recentWork(job, now))
             ? "Ein bestätigter Auftrag läuft im Hintergrund. Fortschritt unten prüfen."
             : "Snaplist sichert und prüft die ausgewählten Angebote. Nach bestandener Prüfung beendet Snaplist das jeweilige Original und erstellt das neue eBay-Angebot."}
         </strong>
@@ -301,23 +294,13 @@ export default function ReLister() {
           </button>
         </div>
         <p>
-          {syncRequested && !syncing ? "Abruf wird gestartet …" : syncing
-            ? sync.document.stage === "pages"
-              ? `Die ältesten Angebote werden geladen; ${sync.document.items?.length ?? 0} vorgemerkt. Die gespeicherte Liste bleibt sichtbar.`
-              : `Prüfung der 25 ältesten Angebote: ${sync.document.cursor} von ${sync.document.items?.length ?? 0} geprüft. Die gespeicherte Liste bleibt sichtbar.`
-            : (sync?.document.error ?? "")}
+          {syncing ? "Die 25 ältesten Angebote werden direkt von eBay geladen …" : (sync?.document.error ?? "")}
         </p>
-        {(syncing || syncRequested) && (
-          <progress
-            aria-label="Fortschritt beim Aktualisieren der Angebote"
-            {...(syncing && sync.document.stage === "details" && sync.document.items?.length
-              ? { value: sync.document.cursor, max: sync.document.items.length }
-              : {})}
-          />
-        )}
+        {syncing && <p role="status"><ProgressRing /> Liste wird geladen. Es werden keine Angebote beendet oder neu eingestellt.
+          <progress aria-label="25 älteste Angebote werden geladen" style={{width:"100%",display:"block"}} />
+        </p>}
         <p className="relister-safety-note">
-          Der Katalog enthält nur die 25 ältesten Angebote und wird etwa alle 6
-          Stunden im Hintergrund aktualisiert. Vor jedem Eingriff prüft
+          Der Katalog lädt die 25 ältesten Angebote ausschließlich auf deinen Klick. Vor jedem Eingriff prüft
           Snaplist das ausgewählte Angebot direkt bei eBay. Es übernimmt den
           verfügbaren Restbestand und prüft nach dem Beenden, ob Bestand und
           Verkaufszahl mit der Sicherung übereinstimmen.
@@ -461,7 +444,7 @@ export default function ReLister() {
                     </td>
                     <td>{eur(l.priceCents)}</td>
                     <td>{l.views ?? "Nicht verfügbar"}</td>
-                    <td>{reasons.join("; ") || "Für Prüfung geeignet"}</td>
+                    <td>{l.catalogOnly ? "Wird beim Start vollständig geprüft" : reasons.join("; ") || "Für Prüfung geeignet"}</td>
                   </tr>
                 );
               })}
@@ -484,12 +467,14 @@ export default function ReLister() {
         {currentJob && (
           <section className="relister-selected" aria-label="Fortschritt des Auftrags">
             <p role="status">
-              {!currentJob.paused && jobFinished < currentJob.rows.length && <ProgressRing />}
-              <strong>{currentJob.paused ? "Auftrag pausiert" : jobFinished === 0 &&
+              {!currentJob.paused && !currentStalled && jobFinished < currentJob.rows.length && <ProgressRing />}
+              <strong>{currentJob.paused ? "Auftrag pausiert" : currentStalled ? "Wartet · seit längerer Zeit kein Fortschritt gemeldet" : jobFinished === 0 &&
                 currentJob.rows.every((row) => row.phase === "selected")
                 ? "Auftrag angenommen · wartet auf Bearbeitung"
                 : `${jobFinished} von ${currentJob.rows.length} bearbeitet`}</strong>
             </p>
+            {(currentJob.paused || currentStalled) && <button disabled={busy}
+              onClick={() => action("resume", { id: currentJob.id })}>Diesen Auftrag ausdrücklich fortsetzen</button>}
             <progress aria-label="Bearbeitete Angebote" value={jobFinished} max={currentJob.rows.length} />
             <ul>
               {currentJob.rows.map((row) => (
