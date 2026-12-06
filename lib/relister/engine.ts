@@ -1,3 +1,4 @@
+import { requiresRecovery, unsafePhases } from "./recovery";
 import { createHash } from "node:crypto";
 import {
   exclusions,
@@ -14,6 +15,7 @@ export interface Adapter {
   read(id: string): Promise<Listing>;
   backup(row: Row, account: string): Promise<Backup>;
   assertSnapshot?(backup: Backup): Promise<void>;
+  secureRecovery?(row: Row, job: Job): Promise<NonNullable<Row["recoveryPackage"]>>;
   prepare?(backup: Backup, target: number): Promise<Payload>;
   verify(
     backup: Backup,
@@ -43,6 +45,8 @@ export interface Repository {
   pause?(job: Job): Promise<void>;
   authorized?(job: Job, row: Row): Promise<boolean>;
   completed?(job: Job, row: Row): Promise<void>;
+  safeToEnd?(job: Job): Promise<boolean>;
+  originalRetained?(job: Job, row: Row): Promise<void>;
   // Must be a persistent, atomic seller/item lock; never an in-memory live lock.
   lock(seller: string, item: string, job: string): Promise<boolean>;
 }
@@ -201,7 +205,18 @@ export async function advance(
         row.verifiedAt = Date.now();
         await repo.save(job);
       }
+      if (job.mode === "live" && (!repo.safeToEnd || !(await repo.safeToEnd(job))))
+        throw Error("Offene Wiederherstellung oder Sicherungsstatus nicht verfügbar. Original bleibt aktiv.");
+      if (job.rows.some(other => other !== row && (requiresRecovery(other) || unsafePhases.has(other.phase))))
+        throw Error("Zuerst die offene Wiederherstellung abschließen. Dieses Original bleibt aktiv.");
       await adapter.assertSnapshot?.(row.backup!);
+      if (job.mode === "live") {
+        if (!adapter.secureRecovery) throw Error("Verifizierte Wiederherstellungssicherung fehlt. Original bleibt aktiv.");
+        row.recoveryPackage = await adapter.secureRecovery(row, job);
+        row.history.push({ at: row.recoveryPackage.verifiedAt, phase: row.phase,
+          note: "Wiederherstellungspaket mit Originaldaten, Fotos und Zielangebot gespeichert und vor der Beendigung zurückgelesen." });
+        await repo.save(job);
+      }
       transition(
         row,
         "end_requested",
@@ -213,6 +228,20 @@ export async function advance(
       await adapter.end(row.listing.id);
     }
     if (row.phase === "end_requested") {
+      if (row.recoveryRequired) {
+        const original = await adapter.read(row.listing.id);
+        if (original.active) {
+          row.originalActiveObservedAt ??= Date.now();
+          if (Date.now() - row.originalActiveObservedAt < 60_000)
+            throw new TemporaryError("Aktives Original nach unklarer Beendigung zeitversetzt erneut bestätigen.");
+          row.recoveryRequired = false;
+          row.error = undefined;
+          transition(row, "skipped", "Originalangebot ist weiterhin aktiv. Keine Wiederherstellung oder erneute Beendigung nötig.");
+          await repo.save(job);
+          if (job.mode === "live") await repo.originalRetained?.(job, row);
+          return;
+        }
+      }
       if (!(await adapter.ended(row.listing.id)))
         throw new TemporaryError("Ende noch nicht bestätigt.");
       const after = await adapter.read(row.listing.id);
@@ -247,6 +276,11 @@ export async function advance(
           throw Error(
             "Ursprungsangebot vor Erstellung nicht sicher beendet oder Bestand seit der Sicherung geändert.",
           );
+      }
+      if (job.mode === "live" && !row.recoveryPackage) {
+        if (!adapter.secureRecovery) throw Error("Verifizierte Wiederherstellungssicherung fehlt.");
+        row.recoveryPackage = await adapter.secureRecovery(row, job);
+        await repo.save(job);
       }
       const found = row.createAttempted
         ? await adapter.reconcile(row.uuid, {
@@ -303,6 +337,7 @@ export async function advance(
         );
       row.error = undefined;
       row.nextAttemptAt = undefined;
+      row.recoveryRequired = false;
       await repo.completed?.(job, row);
       transition(
         row,
@@ -316,6 +351,8 @@ export async function advance(
     row.error = undefined;
     row.nextAttemptAt = undefined;
   } catch (error) {
+    const interrupted = unsafePhases.has(row.phase);
+    if (interrupted) row.recoveryRequired = true;
     if (!(error instanceof ReconciliationPending)) row.attempts++;
     if (error instanceof ReconciliationPending) {
       row.nextAttemptAt = Date.now() + 1000;
@@ -323,17 +360,22 @@ export async function advance(
     } else if (error instanceof AuthorizationError) {
       job.paused = true;
       await repo.pause?.(job);
-      row.error = "Autorisierung abgelaufen; Auftrag pausiert.";
+      if (interrupted) transition(row, "review", "Sicherheitsstopp: eBay-Zugang vor Wiederherstellung erneuern");
+      row.error = "Autorisierung abgelaufen; Auftrag pausiert. Sicherung bleibt erhalten.";
     } else if (error instanceof TemporaryError && row.attempts <= 5) {
       row.nextAttemptAt =
         Date.now() + Math.min(300000, 1000 * 2 ** row.attempts);
       row.error = "Vorübergehender Fehler; Wiederaufnahme geplant.";
     } else {
-      const needsRecovery = !row.newId && row.history.some(entry =>
-        ["ended", "create_requested"].includes(entry.phase));
-      transition(row, "review", "Manuelle Prüfung erforderlich");
+      const needsRecovery = interrupted || requiresRecovery(row);
+      if (needsRecovery && job.mode === "live") {
+        job.paused = true;
+        await repo.pause?.(job);
+      }
+      const endedConfirmed = row.history.some(entry => ["ended", "create_requested"].includes(entry.phase));
+      transition(row, "review", needsRecovery ? "Sicherheitsstopp: Wiederherstellung nötig; keine weiteren Originale beenden" : "Manuelle Prüfung erforderlich");
       row.error =
-        (needsRecovery ? "Originalangebot beendet · Wiederherstellung muss geprüft werden. " : "") +
+        (needsRecovery ? (endedConfirmed ? "Originalangebot beendet · Wiederherstellung muss geprüft werden. " : "Originalstatus unklar · Wiederherstellung muss geprüft werden. ") : "") +
         (error instanceof Error ? error.message : "Verarbeitung fehlgeschlagen.");
     }
     await repo.save(job);

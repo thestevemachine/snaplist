@@ -1,3 +1,4 @@
+import { requiresRecovery, workCandidates } from "./recovery";
 import { randomUUID } from "node:crypto";
 import { digest, advance, type Adapter } from "./engine";
 import {
@@ -81,6 +82,13 @@ export async function processJob(id: string) {
     if (job.mode === "live" && process.env.RELISTER_LIVE_ENABLED !== "true")
       throw Error("Live-Pilot nicht freigegeben.");
     const repo = repository(job.account, owner);
+    if (job.recoveryRequired && job.rows.some(row => row.phase === "review" && requiresRecovery(row)) &&
+        !job.rows.some(row => ["end_requested", "ended", "create_requested", "created"].includes(row.phase))) {
+      job.paused = true;
+      await repo.pause?.(job);
+      await repo.save(job);
+      return "idle" as const;
+    }
     let adapter: Adapter;
     try {
       adapter =
@@ -144,7 +152,9 @@ export async function processJob(id: string) {
             r.phase,
           )),
     );
-    const row = recovery ?? eligible.find(r => !r.nextAttemptAt || r.nextAttemptAt <= Date.now());
+    // Finish or reconcile the already-interrupted article before ending another.
+    const candidates = workCandidates(eligible);
+    const row = recovery ?? candidates.find(r => !r.nextAttemptAt || r.nextAttemptAt <= Date.now());
     if (row) {
       await advance(job, row, adapter, repo);
       return "advanced" as const;

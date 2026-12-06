@@ -1,4 +1,5 @@
 "use client";
+import { requiresRecovery, unsafePhases } from "@/lib/relister/recovery";
 import { useEffect, useMemo, useState, useRef } from "react";
 import { apiPost } from "@/lib/api-client";
 import {
@@ -20,7 +21,7 @@ const dateTime = (value?: string) => {
 type JobRow = Job["rows"][number];
 
 const publicationFinished = (row: JobRow) =>
-  row.phase === "completed" || (row.phase === "review" && Boolean(row.newId));
+  row.phase === "completed" || (row.phase === "review" && Boolean(row.newId) && !requiresRecovery(row));
 
 function postcheckNote(row: JobRow) {
   if (row.phase !== "review" || !row.newId) return undefined;
@@ -54,7 +55,8 @@ const phaseLabel: Record<Job["rows"][number]["phase"], string> = {
   skipped: "Übersprungen",
 };
 
-const hasPendingRows = (job: Job) => job.confirmed && !job.paused && job.rows.some(row =>
+const hasPendingRows = (job: Job) => job.confirmed && job.rows.some(row =>
+  (!job.paused || (row.recoveryRequired && unsafePhases.has(row.phase))) &&
   !["completed", "review", "skipped"].includes(row.phase) && !(job.mode === "dry-run" && row.phase === "ready"));
 const reviewLabel = (row: Job["rows"][number]) => row.history.some(entry =>
   ["ended", "create_requested"].includes(entry.phase))
@@ -111,6 +113,7 @@ export default function ReLister() {
   ).length ?? 0;
   const rows = useMemo(() => filtered(items, query, "oldest"), [items, query]);
   const syncing = syncRequested;
+  const recoveryJobs = jobs.filter(job => job.recoveryRequired);
   const selectedItems = selection
     .map((id) => items.find((item) => item.id === id))
     .filter((item): item is Listing => Boolean(item));
@@ -128,9 +131,7 @@ export default function ReLister() {
     setSync(data.sync);
     browserRunner.current = data.runner === "browser";
     const pending = (data.jobs ?? []).find((job: Job) => job.id === activeJob.current &&
-      job.confirmed && !job.paused && job.rows.some(row =>
-        !["completed", "review", "skipped"].includes(row.phase) &&
-        !(job.mode === "dry-run" && row.phase === "ready")));
+      hasPendingRows(job));
     if (activeJob.current && !pending) activeJob.current = undefined;
     if (pending && !advancing.current) {
       advancing.current = true;
@@ -227,7 +228,7 @@ export default function ReLister() {
       const response = await apiPost("/api/relister", { action, ...extra });
       const data = await response.json();
       if (!data.ok) throw Error(data.error);
-      if (["start", "confirm", "resume", "preview", "retry-review"].includes(action))
+      if (["start", "confirm", "resume", "preview", "retry-review", "recover"].includes(action))
         activeJob.current = data.job?.id ?? (typeof extra.id === "string" ? extra.id : undefined);
       if (action === "pause" && activeJob.current === extra.id) activeJob.current = undefined;
       if (action === "preview") setPreview(data.job);
@@ -265,6 +266,19 @@ export default function ReLister() {
   return (
     <main className="container relister-page">
       <h1>Re-Lister</h1>
+      {recoveryJobs.length > 0 && <section className="panel" role="alert" aria-label="Wiederherstellung nötig">
+        <h2>{recoveryJobs.some(job => job.rows.some(requiresRecovery)) ? "Sicherheitsstopp · Wiederherstellung offen" : "Gesichertes Angebot · Abschluss offen"}</h2>
+        <p>Es werden keine weiteren Originalangebote beendet. Die Sicherungen offener Fälle werden nicht automatisch gelöscht. Diese Liste bleibt auch bei älteren Aufträgen sichtbar. Beim Fortsetzen werden Sicherung und eBay-Status erneut geprüft.</p>
+        {recoveryJobs.map(job => <div key={job.id}>
+          {job.rows.filter(row => requiresRecovery(row) || unsafePhases.has(row.phase)).map(row => <p key={row.id}>
+            <strong>SKU {row.listing.sku || "—"}</strong> · {row.listing.title} · Alt: {row.listing.id}
+            {row.newId && <> · <a href={`https://www.ebay.de/itm/${encodeURIComponent(row.newId)}`}>Neues Angebot prüfen</a></>}
+            {(row.phase === "review" || job.paused || !recentWork(job, now)) && <button disabled={busy}
+              onClick={() => action("recover", { id: job.id, itemIds: [row.id] })}>Gesichert fortsetzen</button>}
+            {row.phase !== "review" && <span> · Statusabgleich läuft</span>}
+          </p>)}
+        </div>)}
+      </section>}
       <p>
         <strong className="relister-status">
           {jobs.some(job => recentWork(job, now))
@@ -480,12 +494,14 @@ export default function ReLister() {
                 : `${jobFinished} von ${currentJob.rows.length} bearbeitet`}</strong>
             </p>
             {(currentJob.paused || currentStalled) && <button disabled={busy}
-              onClick={() => action("resume", { id: currentJob.id })}>Diesen Auftrag ausdrücklich fortsetzen</button>}
+              onClick={() => currentJob.recoveryRequired
+                ? action("recover", { id: currentJob.id, itemIds: currentJob.rows.filter(row => requiresRecovery(row) || unsafePhases.has(row.phase)).map(row => row.id) })
+                : action("resume", { id: currentJob.id })}>Diesen Auftrag ausdrücklich fortsetzen</button>}
             <progress aria-label="Bearbeitete Angebote" value={jobFinished} max={currentJob.rows.length} />
             <ul>
               {currentJob.rows.map((row) => (
                 <li key={row.id}>
-                  {row.listing.title} · {row.newId && row.phase === "review"
+                  {row.listing.title} · {row.newId && row.phase === "review" && !requiresRecovery(row)
                     ? "Abgeschlossen · neu eingestellt"
                     : row.phase === "review" ? reviewLabel(row)
                       : row.phase === "ready" ? "Vorprüfung bestanden" : phaseLabel[row.phase]}
@@ -538,12 +554,12 @@ export default function ReLister() {
             Einklappen den jeweiligen Batch anklicken.
           </p>
         )}
-        {jobs.slice(0, 14).map((j, index) => {
+        {jobs.filter((job, index) => index < 14 || job.recoveryRequired).map((j, index) => {
           const completed = j.rows.filter(publicationFinished).length;
           const completedEarlier = j.rows.filter(
             (r) => r.phase === "skipped" && Boolean(completedRelist(jobs, r.listing.id)),
           ).length;
-          const needsReview = j.rows.filter((r) => r.phase === "review" && !r.newId).length;
+          const needsReview = j.rows.filter((r) => r.phase === "review" && (!r.newId || requiresRecovery(r))).length;
           const skipped = j.rows.filter(
             (r) => r.phase === "skipped" && !completedRelist(jobs, r.listing.id),
           ).length;
@@ -601,7 +617,7 @@ export default function ReLister() {
                 </span>
               </summary>
               <article className="relister-batch-content">
-                {(running || j.paused) && <button
+                {(running || j.paused) && !j.recoveryRequired && <button
                   disabled={busy}
                   onClick={() =>
                     action(j.paused ? "resume" : "pause", { id: j.id })

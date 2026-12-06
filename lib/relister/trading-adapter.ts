@@ -4,7 +4,7 @@ import { assertTradingSuccess, tradingCall, list, xml } from "../ebay/trading";
 import { uploadOnePhoto } from "../ebay/photo-upload";
 import { availableQuantity, normalize, publicationPayload } from "./ebay";
 import { fetchImage } from "./images";
-import { secureBackup, restoreImages, type BackupStorage } from "./backup";
+import { secureBackup, restoreImages, secureRecoveryPackage, type BackupStorage } from "./backup";
 import { completeRequiredData, profileFields, type RequiredDataSource } from "./required-data";
 import {
   digest,
@@ -271,6 +271,9 @@ export class TradingAdapter implements Adapter {
       feeCents += Number(a) * 100 + Number(b.padEnd(2, "0"));
     }
     return { feeCents };
+  }
+  async secureRecovery(row: Row, job: import("./domain").Job) {
+    return secureRecoveryPackage(row, job, this.storage);
   }
   async end(id: string) {
     const raw = await this.raw(id);

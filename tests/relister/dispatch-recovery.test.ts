@@ -58,3 +58,19 @@ it("waits for an active lease instead of processing the same listing twice", asy
   expect(await processJob("job")).toBe("waiting");
   expect(m.adapter.compare).not.toHaveBeenCalled();
 });
+
+it("waits for the interrupted article's retry instead of ending the next article", async () => {
+  const row = m.job.rows[0]; row.phase = "create_requested"; delete row.newId;
+  row.nextAttemptAt = Date.now() + 300000;
+  m.job.rows.push({...structuredClone(row), id:"second", phase:"selected", nextAttemptAt:undefined});
+  expect(await processJob("job")).toBe("waiting");
+  expect(m.adapter.end).not.toHaveBeenCalled(); expect(m.adapter.create).not.toHaveBeenCalled();
+});
+it("continues a chosen recovery even while other terminal recoveries remain paused", async () => {
+  m.job.paused = true; m.job.recoveryRequired = true;
+  const row = m.job.rows[0]; row.phase = "created"; row.recoveryRequired = true;
+  m.job.rows.push({...structuredClone(row),id:"other",phase:"review",newId:undefined});
+  expect(await processJob("job")).toBe("advanced");
+  expect(row.phase).toBe("completed"); expect(m.job.rows[1].phase).toBe("review");
+  expect(m.adapter.end).not.toHaveBeenCalled(); expect(m.adapter.create).not.toHaveBeenCalled();
+});

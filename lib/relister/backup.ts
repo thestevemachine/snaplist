@@ -107,3 +107,25 @@ export async function restoreImages(backup: Backup, store: BackupStorage) {
   }
   return images;
 }
+
+// A second independent manifest holds the exact outgoing request and original
+// data even if the job document becomes unavailable. Read it and every photo
+// back immediately before End. Any storage error leaves the original untouched.
+export async function secureRecoveryPackage(
+  row: import("./domain").Row,
+  job: import("./domain").Job,
+  store: BackupStorage,
+) {
+  if (!row.backup || !row.outgoing || job.account !== row.backup.images[0]?.path.split("/")[0] ||
+      row.backup.listing.id !== row.listing.id || row.backup.listing.seller !== job.seller ||
+      !/^[A-F0-9]{32}$/.test(row.uuid)) throw Error("Wiederherstellungssicherung unvollständig.");
+  await restoreImages(row.backup, store);
+  const directory = row.backup.images[0].path.slice(0, -"image-0".length);
+  const path = `${directory}recovery-${row.uuid}.json`;
+  const bytes = Buffer.from(JSON.stringify(canonical({ version: 1, jobId: job.id,
+    account: job.account, seller: job.seller, rowId: row.id, oldId: row.listing.id,
+    uuid: row.uuid, targetCents: row.targetCents, backup: row.backup, outgoing: row.outgoing })));
+  await store.put(path, bytes, "application/json");
+  if (!(await store.get(path)).equals(bytes)) throw Error("Wiederherstellungssicherung nicht lesbar oder verändert.");
+  return { path, sha256: createHash("sha256").update(bytes).digest("hex"), verifiedAt: new Date().toISOString() };
+}

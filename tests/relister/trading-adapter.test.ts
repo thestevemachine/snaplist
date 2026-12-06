@@ -1,3 +1,4 @@
+import sharp from "sharp";
 import { createHash } from "node:crypto";
 import { XMLParser } from "fast-xml-parser";
 import { it, expect, vi } from "vitest";
@@ -144,6 +145,7 @@ it("end/create transport is real code but only executes after engine authorizati
     job = preview("account", "SIMULATION", [sampleListing(id)], "6");
   job.confirmed = true;
   job.mode = "live";
+  job.rows[0].phase = "ready"; // Mutating stage; preparation may legitimately read.
   const repo: Repository = { save: async () => {}, lock: async () => true };
   await expect(advance(job, job.rows[0], adapter, repo)).rejects.toThrow(
     "nicht freigegeben",
@@ -306,6 +308,7 @@ it("full real-adapter code path backs bytes, restores EPS, verifies, ends once, 
     save: async () => {},
     lock: async () => true,
     authorized: async () => true,
+    safeToEnd: async () => true,
   };
   await advance(job, job.rows[0], adapter, repo);
   expect(job.rows[0].phase).toBe("completed");
@@ -313,9 +316,12 @@ it("full real-adapter code path backs bytes, restores EPS, verifies, ends once, 
   expect(f.state.active).toBe(false);
   expect(job.rows[0].outgoing!.StartPrice).toBe("46.99");
   expect(files.has(`account/${job.rows[0].id}/backup.json`)).toBe(true);
+  expect(files.has(job.rows[0].recoveryPackage!.path)).toBe(true);
+  expect(f.call).toHaveBeenCalledWith("EndFixedPriceItem", expect.any(String));
 });
 
 it("classifies sanitized image-upload failures without retrying authorization errors", async () => {
+  const validImage = { mediaType: "image/jpeg", data: (await sharp({create:{width:500,height:500,channels:3,background:"white"}}).jpeg().toBuffer()).toString("base64") };
   photo.upload.mockResolvedValueOnce({
     url: null,
     error: "Fixture upload denied (HTTP 403)",
@@ -323,7 +329,7 @@ it("classifies sanitized image-upload failures without retrying authorization er
   });
   await expect(
     productionUpload("fixture-token")(
-      { mediaType: "image/jpeg", data: "fixture" },
+      validImage,
       "fixture.jpg",
     ),
   ).rejects.toBeInstanceOf(AuthorizationError);
@@ -334,7 +340,7 @@ it("classifies sanitized image-upload failures without retrying authorization er
   });
   await expect(
     productionUpload("fixture-token")(
-      { mediaType: "image/jpeg", data: "fixture" },
+      validImage,
       "fixture.jpg",
     ),
   ).rejects.toBeInstanceOf(TemporaryError);

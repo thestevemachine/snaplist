@@ -1,3 +1,4 @@
+import { requiresRecovery, unsafePhases } from "./recovery";
 import { accountDb } from "../accounts/server";
 import type { Job, Listing } from "./domain";
 import type { Repository } from "./engine";
@@ -78,15 +79,23 @@ export async function saveCatalog(
   });
   check(error);
 }
-export async function jobs(account: string) {
-  const { data, error } = await accountDb()
-    .from("relister_jobs")
-    .select("document")
-    .eq("account_id", account)
-    .order("created_at", { ascending: false })
-    .limit(20);
+export async function recoveryJobs(account: string) {
+  const { data, error } = await accountDb().from("relister_jobs").select("document")
+    .eq("account_id", account).contains("document", { recoveryRequired: true })
+    .order("created_at", { ascending: false }).limit(100);
   check(error);
-  return (data ?? []).map((r) => r.document as Job);
+  if (data?.length === 100) throw Error("Zu viele offene Wiederherstellungen; keine neuen Aufträge starten.");
+  return (data ?? []).map(record => record.document as Job);
+}
+export async function jobs(account: string) {
+  const [recent, recovery] = await Promise.all([
+    accountDb().from("relister_jobs").select("document").eq("account_id", account)
+      .order("created_at", { ascending: false }).limit(20),
+    recoveryJobs(account),
+  ]);
+  check(recent.error);
+  return [...new Map([...(recent.data ?? []).map(row => row.document as Job), ...recovery]
+    .map(job => [job.id, job])).values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 export async function getJob(account: string, id: string) {
   const { data, error } = await accountDb()
@@ -111,6 +120,16 @@ export async function insert(job: Job) {
 }
 export function repository(account: string, leaseOwner?: string): Repository {
   return {
+    async originalRetained(job, row) {
+      if (job.account !== account || row.phase !== "skipped" || row.newId || row.recoveryRequired)
+        throw Error("Originalstatus nicht bestätigt.");
+      const { error } = await accountDb().from("relister_item_locks").delete()
+        .eq("seller", job.seller).eq("item_id", row.listing.id).eq("job_id", job.id);
+      check(error);
+    },
+    async safeToEnd(job) {
+      return !(await recoveryJobs(account)).some(other => other.id !== job.id);
+    },
     async completed(job, row) {
       if (job.mode !== "live" || !row.newId) return;
       const { error } = await accountDb().from("relister_lineage").upsert(
@@ -159,6 +178,7 @@ export function repository(account: string, leaseOwner?: string): Repository {
     },
     async save(job) {
       if (job.account !== account) throw Error("Kontokonflikt.");
+      job.recoveryRequired = job.mode === "live" && job.rows.some(row => requiresRecovery(row) || unsafePhases.has(row.phase));
       const { error } = await accountDb().rpc(
         leaseOwner ? "relister_worker_save" : "relister_save",
         {

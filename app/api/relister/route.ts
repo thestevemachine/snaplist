@@ -1,3 +1,4 @@
+import { requestRecovery, unsafePhases } from "@/lib/relister/recovery";
 import { withDeadline } from "@/lib/network";
 import { randomUUID } from "node:crypto";
 import { after, NextRequest, NextResponse } from "next/server";
@@ -13,6 +14,7 @@ import {
   getJob,
   command,
   repository,
+  recoveryJobs,
 } from "@/lib/relister/store";
 import { preview, processJob } from "@/lib/relister/jobs";
 import { reader } from "@/lib/relister/ebay";
@@ -118,7 +120,8 @@ async function handle(req: NextRequest) {
     if (body.action === "advance") {
       if (typeof body.id !== "string") throw Error("Auftrag fehlt.");
       const job = await getJob(account.id, body.id);
-      if (!job.confirmed || job.paused) throw Error("Auftrag nicht freigegeben.");
+      if (!job.confirmed || (job.paused && !job.rows.some(row => row.recoveryRequired && unsafePhases.has(row.phase))))
+        throw Error("Auftrag nicht freigegeben.");
       await processJob(job.id);
       return NextResponse.json({ ok: true });
     }
@@ -148,6 +151,8 @@ async function handle(req: NextRequest) {
       return NextResponse.json({ ok: true });
     }
     if (body.action === "preview" || body.action === "start") {
+      if ((await recoveryJobs(account.id)).length)
+        return NextResponse.json({ ok: false, error: "Sicherheitsstopp: Zuerst die offenen Wiederherstellungen klären. Es werden keine weiteren Originalangebote beendet." }, { status: 409 });
       const direct = body.action === "start";
       if (direct && process.env.RELISTER_LIVE_ENABLED !== "true")
         return NextResponse.json(
@@ -200,6 +205,26 @@ async function handle(req: NextRequest) {
       await insert(job);
       await wakeRelister(job.id);
       return NextResponse.json({ ok: true, job });
+    }
+    if (body.action === "recover") {
+      if (typeof body.id !== "string" || !Array.isArray(body.itemIds) || body.itemIds.length > 100)
+        throw Error("Wiederherstellungsauftrag fehlt.");
+      await getJob(account.id, body.id); // Check ownership before acquiring any lease.
+      const db = accountDb(), owner = randomUUID();
+      const claim = await db.rpc("relister_claim", { p_job: body.id, p_owner: owner });
+      if (claim.error || !claim.data)
+        return NextResponse.json({ ok: false, error: "Dieser Auftrag wird gerade verarbeitet. Bitte den Status abwarten." }, { status: 409 });
+      try {
+        const job = await getJob(account.id, body.id); // Re-read under the worker lease.
+        const rows = requestRecovery(job, body.itemIds);
+        await saveApprovals(job, rows);
+        await command(account.id, job.id, "pause");
+        await repository(account.id, owner).save(job);
+      } finally {
+        await db.from("relister_claims").delete().eq("job_id", body.id).eq("lease_owner", owner);
+      }
+      await wakeRelister(body.id);
+      return NextResponse.json({ ok: true, job: await getJob(account.id, body.id) });
     }
     if (body.action === "retry-review") {
       if (typeof body.id !== "string" || !Array.isArray(body.itemIds))
@@ -265,6 +290,8 @@ async function handle(req: NextRequest) {
         .select("document,revision,pending").eq("account_id", account.id).eq("id", body.id).single();
       if (readError || !record) throw Error("Auftrag nicht gefunden.");
       const job = record.document as Awaited<ReturnType<typeof getJob>>;
+      if (body.action !== "pause" && (await recoveryJobs(account.id)).length)
+        return NextResponse.json({ ok: false, error: "Sicherheitsstopp: Bitte zuerst die Wiederherstellung prüfen. Andere Artikel bleiben aktiv." }, { status: 409 });
       if (body.action === "confirm") {
         if (body.digest !== job.previewDigest)
           throw Error("Vorschau stimmt nicht überein.");

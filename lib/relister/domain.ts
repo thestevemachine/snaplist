@@ -121,6 +121,9 @@ export type Phase =
   | "review"
   | "skipped";
 export type Row = {
+  recoveryRequired?: boolean;
+  originalActiveObservedAt?: number;
+  recoveryPackage?: { path: string; sha256: string; verifiedAt: string };
   reconciliation?: { page: number; matches: string[] };
   id: string;
   listing: Listing;
@@ -141,6 +144,7 @@ export type Row = {
   history: { at: string; phase: Phase; note: string }[];
 };
 export type Job = {
+  recoveryRequired?: boolean;
   id: string;
   account: string;
   seller: string;
