@@ -474,7 +474,7 @@ export default function ReLister() {
         <p>
           <button
             className="relister-primary"
-            disabled={busy || !selection.length || Boolean(percentError)}
+            disabled={busy || starting || recoveryJobs.length > 0 || !selection.length || Boolean(percentError)}
             onClick={() => action(seller === "SIMULATION" ? "preview" : "start", { ids: selection, percent })}
           >
             {starting ? <><ProgressRing /> Auftrag wird gesendet …</>
