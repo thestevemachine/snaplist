@@ -80,7 +80,7 @@ export const relisterTick = inngest.createFunction(
     // Legacy, unscoped wakeups must never revive another persisted job.
     if (typeof jobId !== "string" || !/^[a-f0-9-]{36}$/i.test(jobId)) return { idle: true };
     if (event.data?.recoveryRequest === missingListingRecovery)
-      await step.run("verify-owner-missing-offers", () => prepareMissingListingRecovery(jobId));
+      await prepareMissingListingRecovery(jobId, step);
     for (let round = 0; round < 20; round++) {
       const result = await step.run(`job-${round}-${jobId}`, () => processJob(jobId));
       if (result === "idle") return { idle: true };
@@ -95,7 +95,7 @@ export const relisterTick = inngest.createFunction(
 );
 
 const missingListingRecovery = "owner-confirmed-missing-2026-12-06";
-async function prepareMissingListingRecovery(jobId: string) {
+async function prepareMissingListingRecovery(jobId: string, step: { run: <T>(id: string, fn: () => Promise<T>) => Promise<T> }) {
   // This recovery is restricted to the four offers explicitly checked and
   // authorized by the owner; ordinary relisting never resets failed creation.
   if (jobId !== "4727ab99-3486-4d04-81a7-cb63ec81ea6e") throw Error("Falscher Wiederherstellungsauftrag.");
@@ -117,14 +117,14 @@ async function prepareMissingListingRecovery(jobId: string) {
     const token = await sellerAccessToken(undefined);
     if (!token) throw Error("eBay-Zugang fehlt.");
     const call = productionTransport(token);
-    const user = await call("GetUser", "");
+    const user = await step.run("recovery-seller", () => call("GetUser", ""));
     assertTradingSuccess(user);
     if (String(user.User?.UserID).toLowerCase() !== job.seller) throw Error("Falsches eBay-Konto.");
     let page = 1, pages = 1;
     const skus = new Set(rows.map(row => row.listing.sku));
     do {
-      const result = await call("GetMyeBaySelling",
-        `<ActiveList><Include>true</Include><Pagination><EntriesPerPage>200</EntriesPerPage><PageNumber>${page}</PageNumber></Pagination></ActiveList>`);
+      const result = await step.run(`recovery-inventory-${page}`, () => call("GetMyeBaySelling",
+        `<ActiveList><Include>true</Include><Pagination><EntriesPerPage>200</EntriesPerPage><PageNumber>${page}</PageNumber></Pagination></ActiveList>`));
       assertTradingSuccess(result);
       pages = Number(result.ActiveList?.PaginationResult?.TotalNumberOfPages);
       if (!Number.isSafeInteger(pages) || pages < 0 || pages > 1000)
@@ -137,8 +137,8 @@ async function prepareMissingListingRecovery(jobId: string) {
     } while (page <= pages);
     const images = imageStore(job.account);
     for (const row of rows) {
-      await restoreImages(row.backup!, images);
-      const result = await call("GetItem", `<ItemID>${row.listing.id}</ItemID><DetailLevel>ReturnAll</DetailLevel>`);
+      await step.run(`recovery-images-${row.id}`, () => restoreImages(row.backup!, images).then(() => true));
+      const result = await step.run(`recovery-source-${row.id}`, () => call("GetItem", `<ItemID>${row.listing.id}</ItemID><DetailLevel>ReturnAll</DetailLevel>`));
       assertTradingSuccess(result);
       const raw = result.Item;
       if (!raw || !["Ended", "Completed"].includes(raw.SellingStatus?.ListingStatus) ||
