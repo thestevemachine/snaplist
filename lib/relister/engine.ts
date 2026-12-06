@@ -23,7 +23,11 @@ export interface Adapter {
   ): Promise<{ feeCents: number }>;
   end(id: string): Promise<void>;
   ended(id: string): Promise<boolean>;
-  reconcile(uuid: string): Promise<string | null | "unknown">;
+  reconcile(uuid: string, context?: {
+    sku: string;
+    progress?: Row["reconciliation"];
+    checkpoint(progress: NonNullable<Row["reconciliation"]>): Promise<void>;
+  }): Promise<string | null | "unknown">;
   create(payload: Payload, uuid: string): Promise<string>;
   compare(
     id: string,
@@ -43,6 +47,8 @@ export interface Repository {
   lock(seller: string, item: string, job: string): Promise<boolean>;
 }
 export class TemporaryError extends Error {}
+// Pagination is useful progress, not a failed retry. Persist before yielding.
+export class ReconciliationPending extends TemporaryError {}
 export class AuthorizationError extends Error {}
 function transition(row: Row, phase: Row["phase"], note: string) {
   row.phase = phase;
@@ -243,10 +249,19 @@ export async function advance(
           );
       }
       const found = row.createAttempted
-        ? await adapter.reconcile(row.uuid)
+        ? await adapter.reconcile(row.uuid, {
+            sku: row.listing.sku,
+            progress: row.reconciliation,
+            checkpoint: async (progress) => {
+              row.reconciliation = progress;
+              row.history.push({ at: new Date().toISOString(), phase: row.phase,
+                note: `eBay-Abgleich bis Bestandsseite ${progress.page - 1} gespeichert` });
+              await repo.save(job);
+            },
+          })
         : null;
       if (found === "unknown")
-        throw Error("Erstellung unklar: keine automatische Wiederholung.");
+        throw new TemporaryError("Erstellung unklar: eBay-Abgleich wird wiederholt; keine doppelte Erstellung.");
       if (!found) {
         if (!row.createAttempted && job.mode === "live") {
           const verification = await adapter.verify(
@@ -271,6 +286,7 @@ export async function advance(
           row.uuid,
         ));
       transition(row, "created", "Neue Artikelnummer bestätigt");
+      row.reconciliation = undefined;
       await repo.save(job);
     }
     if (row.phase === "created") {
@@ -300,8 +316,11 @@ export async function advance(
     row.error = undefined;
     row.nextAttemptAt = undefined;
   } catch (error) {
-    row.attempts++;
-    if (error instanceof AuthorizationError) {
+    if (!(error instanceof ReconciliationPending)) row.attempts++;
+    if (error instanceof ReconciliationPending) {
+      row.nextAttemptAt = Date.now() + 1000;
+      row.error = "eBay-Bestand wird seitenweise nach der bestätigten Erstellung durchsucht.";
+    } else if (error instanceof AuthorizationError) {
       job.paused = true;
       await repo.pause?.(job);
       row.error = "Autorisierung abgelaufen; Auftrag pausiert.";
@@ -310,9 +329,12 @@ export async function advance(
         Date.now() + Math.min(300000, 1000 * 2 ** row.attempts);
       row.error = "Vorübergehender Fehler; Wiederaufnahme geplant.";
     } else {
+      const needsRecovery = !row.newId && row.history.some(entry =>
+        ["ended", "create_requested"].includes(entry.phase));
       transition(row, "review", "Manuelle Prüfung erforderlich");
       row.error =
-        error instanceof Error ? error.message : "Verarbeitung fehlgeschlagen.";
+        (needsRecovery ? "Originalangebot beendet · Wiederherstellung muss geprüft werden. " : "") +
+        (error instanceof Error ? error.message : "Verarbeitung fehlgeschlagen.");
     }
     await repo.save(job);
   }

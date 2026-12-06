@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import {
   advance,
   TemporaryError,
@@ -119,14 +119,19 @@ describe("durable re-list simulation", () => {
     await advance(job, job.rows[0], new Simulation(job.rows), repo);
     expect(job.rows[0].phase).toBe("skipped");
   });
-  it("blocks unclear create reconciliation", async () => {
+  it("rechecks unclear creation without republishing, then bounds retries", async () => {
     const { job, repo } = fixture(),
       a = new Simulation(job.rows);
     job.rows[0].createAttempted = true;
     a.reconcile = async () => "unknown";
     await advance(job, job.rows[0], a, repo);
-    expect(job.rows[0].phase).toBe("review");
+    expect(job.rows[0].phase).toBe("create_requested");
     expect(job.rows[0].newId).toBeUndefined();
+    job.rows[0].nextAttemptAt = 0;
+    job.rows[0].attempts = 5;
+    await advance(job, job.rows[0], a, repo);
+    expect(job.rows[0].phase).toBe("review");
+    expect(job.rows[0].error).toContain("Originalangebot beendet");
   });
   it("pauses on expired authorization and bounds rate-limit retries", async () => {
     const { job, repo } = fixture(),
@@ -147,9 +152,13 @@ describe("durable re-list simulation", () => {
   it("blocks live calls even if a client forges mode", async () => {
     const { job, repo } = fixture();
     job.mode = "live";
-    await expect(
-      advance(job, job.rows[0], new Simulation(job.rows), repo),
-    ).rejects.toThrow("nicht freigegeben");
+    const adapter = new Simulation(job.rows);
+    const end = vi.spyOn(adapter, "end"), create = vi.spyOn(adapter, "create");
+    await advance(job, job.rows[0], adapter, repo);
+    expect(job.rows[0].phase).toBe("review");
+    expect(job.rows[0].error).toContain("Live-Freigabe fehlt");
+    expect(end).not.toHaveBeenCalled();
+    expect(create).not.toHaveBeenCalled();
   });
   it("blocks missing backup images and a sale in the transition", async () => {
     const f = fixture(),

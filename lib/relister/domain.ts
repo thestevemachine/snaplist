@@ -121,6 +121,7 @@ export type Phase =
   | "review"
   | "skipped";
 export type Row = {
+  reconciliation?: { page: number; matches: string[] };
   id: string;
   listing: Listing;
   originalCents: number;

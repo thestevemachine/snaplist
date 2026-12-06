@@ -9,6 +9,7 @@ import { completeRequiredData, profileFields, type RequiredDataSource } from "./
 import {
   digest,
   TemporaryError,
+  ReconciliationPending,
   AuthorizationError,
   type Adapter,
 } from "./engine";
@@ -287,36 +288,35 @@ export class TradingAdapter implements Adapter {
       ["Ended", "Completed"].includes(raw.SellingStatus?.ListingStatus)
     );
   }
-  async reconcile(uuid: string): Promise<string | null | "unknown"> {
-    // A successful complete scan can identify an existing listing. Absence after
-    // a lost response is not proof of failure; engine never retries blindly.
-    try {
-      let page = 1,
-        pages = 1;
-      const matches: string[] = [];
-      do {
-        const r = await this.call(
-          "GetMyeBaySelling",
-          `<ActiveList><Include>true</Include><Pagination><EntriesPerPage>200</EntriesPerPage><PageNumber>${page}</PageNumber></Pagination></ActiveList>`,
-        );
-        assertTradingSuccess(r);
-        pages = Number(r.ActiveList?.PaginationResult?.TotalNumberOfPages);
-        if (!Number.isSafeInteger(pages) || pages < 0 || pages > 1000)
-          return "unknown";
-        for (const item of list<any>(r.ActiveList.ItemArray?.Item)) {
-          const raw = await this.raw(String(item.ItemID));
-          if (
-            raw.ApplicationData === uuid ||
-            raw.ApplicationData === `snaplist-relister:${uuid}`
-          )
-            matches.push(String(raw.ItemID));
-        }
-        page++;
-      } while (page <= pages);
-      return matches.length === 1 ? matches[0] : "unknown";
-    } catch {
-      return "unknown";
+  async reconcile(uuid: string, context?: Parameters<Adapter["reconcile"]>[1]): Promise<string | null | "unknown"> {
+    // Never use an absent result as permission to publish again. Only matching
+    // SKUs need expensive GetItem calls; confirm UUID AND actual active status.
+    if (!context?.sku || !/^[A-F0-9]{32}$/.test(uuid)) return "unknown";
+    let page = context.progress?.page ?? 1;
+    const matches = new Set(context.progress?.matches ?? []);
+    for (let scanned = 0; scanned < 5; scanned++) {
+      const r = await this.call("GetMyeBaySelling",
+        `<ActiveList><Include>true</Include><Pagination><EntriesPerPage>200</EntriesPerPage><PageNumber>${page}</PageNumber></Pagination></ActiveList>`);
+      assertTradingSuccess(r);
+      const pages = Number(r.ActiveList?.PaginationResult?.TotalNumberOfPages);
+      if (!Number.isSafeInteger(pages) || pages < 0 || pages > 1000) return "unknown";
+      for (const item of list<any>(r.ActiveList?.ItemArray?.Item)) {
+        if (String(item.SKU ?? "") !== context.sku &&
+            ![uuid, `snaplist-relister:${uuid}`].includes(String(item.ApplicationData ?? ""))) continue;
+        const raw = await this.raw(String(item.ItemID));
+        if (raw.SellingStatus?.ListingStatus === "Active" &&
+            [uuid, `snaplist-relister:${uuid}`].includes(String(raw.ApplicationData ?? "")))
+          matches.add(String(raw.ItemID));
+      }
+      if (page >= pages) {
+        // A later delayed eBay update can be detected by the next bounded scan.
+        await context.checkpoint({ page: 1, matches: [] });
+        return matches.size === 1 ? [...matches][0] : "unknown";
+      }
+      page++;
+      await context.checkpoint({ page, matches: [...matches] });
     }
+    throw new ReconciliationPending("Gespeicherten eBay-Abgleich auf der nächsten Bestandsseite fortsetzen.");
   }
   async create(payload: Payload, uuid: string) {
     if (
@@ -406,6 +406,9 @@ export function productionTransport(token: string): TradingCall {
     const codes = list(result.Errors).map((e) => String(e.ErrorCode));
     if (codes.some((c) => ["931", "932"].includes(c)))
       throw new AuthorizationError("eBay-Autorisierung abgelaufen.");
+    const errors = list(result.Errors).filter(error => error.SeverityCode === "Error");
+    if (errors.some(error => ["248", "10007"].includes(String(error.ErrorCode))))
+      throw new TemporaryError("Vorübergehender eBay-Serverfehler; bestätigten Status vor Wiederholung abgleichen.");
     if (codes.includes("21919144"))
       throw new TemporaryError("eBay-Aufruflimit erreicht.");
     return result;

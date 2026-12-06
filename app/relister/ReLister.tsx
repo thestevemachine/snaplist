@@ -56,6 +56,12 @@ const phaseLabel: Record<Job["rows"][number]["phase"], string> = {
 
 const hasPendingRows = (job: Job) => job.confirmed && !job.paused && job.rows.some(row =>
   !["completed", "review", "skipped"].includes(row.phase) && !(job.mode === "dry-run" && row.phase === "ready"));
+const reviewLabel = (row: Job["rows"][number]) => row.history.some(entry =>
+  ["ended", "create_requested"].includes(entry.phase))
+  ? "Beendet · Wiederherstellung nötig"
+  : row.history.some(entry => entry.phase === "end_requested")
+    ? "eBay-Status unklar · Prüfung nötig"
+    : "Prüfung nötig";
 const lastProgress = (job: Job) => Math.max(Date.parse(job.createdAt) || 0,
   ...job.rows.flatMap(row => row.history.map(entry => Date.parse(entry.at) || 0)));
 const recentWork = (job: Job, now: number) => hasPendingRows(job) && now - lastProgress(job) < 120_000;
@@ -481,7 +487,8 @@ export default function ReLister() {
                 <li key={row.id}>
                   {row.listing.title} · {row.newId && row.phase === "review"
                     ? "Abgeschlossen · neu eingestellt"
-                    : row.phase === "ready" ? "Vorprüfung bestanden" : phaseLabel[row.phase]}
+                    : row.phase === "review" ? reviewLabel(row)
+                      : row.phase === "ready" ? "Vorprüfung bestanden" : phaseLabel[row.phase]}
                   {row.newId && <> · <a href={`https://www.ebay.de/itm/${encodeURIComponent(row.newId)}`}>Neues Angebot</a></>}
                   {(postcheckNote(row) ?? row.error) && <> · {postcheckNote(row) ?? row.error}</>}
                 </li>
@@ -650,7 +657,7 @@ export default function ReLister() {
                               : r.phase === "skipped" && completedRelist(jobs, r.listing.id)
                                 ? "Bereits abgeschlossen"
                                 : r.phase === "review"
-                                  ? "Prüfung nötig"
+                                  ? reviewLabel(r)
                                   : phaseLabel[r.phase]}
                           </span>
                         </div>
