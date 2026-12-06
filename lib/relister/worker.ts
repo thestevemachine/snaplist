@@ -95,7 +95,7 @@ export const relisterTick = inngest.createFunction(
 );
 
 const missingListingRecovery = "owner-confirmed-missing-2026-12-06";
-async function prepareMissingListingRecovery(jobId: string, step: { run: <T>(id: string, fn: () => Promise<T>) => Promise<T> }) {
+async function prepareMissingListingRecovery(jobId: string, step: { run: (id: string, fn: () => Promise<any>) => Promise<any> }) {
   // This recovery is restricted to the four offers explicitly checked and
   // authorized by the owner; ordinary relisting never resets failed creation.
   if (jobId !== "4727ab99-3486-4d04-81a7-cb63ec81ea6e") throw Error("Falscher Wiederherstellungsauftrag.");
