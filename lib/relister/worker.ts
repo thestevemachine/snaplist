@@ -122,6 +122,7 @@ async function prepareMissingListingRecovery(jobId: string, step: { run: (id: st
     if (String(user.User?.UserID).toLowerCase() !== job.seller) throw Error("Falsches eBay-Konto.");
     let page = 1, pages = 1;
     const skus = new Set(rows.map(row => row.listing.sku));
+    const matches: { id: string; sku: string; title: string }[] = [];
     do {
       const result = await step.run(`recovery-inventory-${page}`, () => call("GetMyeBaySelling",
         `<ActiveList><Include>true</Include><Pagination><EntriesPerPage>200</EntriesPerPage><PageNumber>${page}</PageNumber></Pagination></ActiveList>`));
@@ -131,10 +132,15 @@ async function prepareMissingListingRecovery(jobId: string, step: { run: (id: st
         throw Error("Vollständiger Bestandsabgleich nicht bestätigt.");
       for (const item of list<any>(result.ActiveList?.ItemArray?.Item)) {
         if (skus.has(String(item.SKU ?? "")) || ids.includes(String(item.ItemID)))
-          throw Error("Ein passendes aktives Angebot existiert bereits; keine Neuerstellung.");
+          matches.push({ id: String(item.ItemID), sku: String(item.SKU ?? ""), title: String(item.Title ?? "") });
       }
       page++;
     } while (page <= pages);
+    if (matches.length) {
+      const audit = await db.from("relister_jobs").update({ document: { ...job, recoveryInventoryAudit: { at: new Date().toISOString(), matches } }, revision: Number(record.data.revision) + 1 }).eq("id", jobId).eq("revision", record.data.revision).eq("pending", false);
+      if (audit.error) throw Error("Abgleichsnachweis konnte nicht gespeichert werden.");
+      throw Error("Aktive Ersatzangebote gefunden; Artikelnummern im Auftragsnachweis gespeichert. Keine Neuerstellung.");
+    }
     const images = imageStore(job.account);
     for (const row of rows) {
       await step.run(`recovery-images-${row.id}`, () => restoreImages(row.backup!, images).then(() => true));
