@@ -112,6 +112,8 @@ async function prepareMissingListingRecovery(jobId: string, step: { run: (id: st
   if (record.data.pending || rows.some(row => row.phase !== "review" || row.newId ||
       !row.backup || !row.outgoing || !row.backup.images.length))
     throw Error("Auftrag hat sich geändert; keine Wiederherstellung.");
+  const existing = new Map<string, { id: string; sku: string; title: string }>();
+  const activeMatches: { id: string; sku: string; title: string }[] = [];
   const account = await backgroundAccount(job.account);
   await accountScope.run(account, async () => {
     const token = await sellerAccessToken(undefined);
@@ -136,13 +138,19 @@ async function prepareMissingListingRecovery(jobId: string, step: { run: (id: st
       }
       page++;
     } while (page <= pages);
-    if (matches.length) {
-      const audit = await db.from("relister_jobs").update({ document: { ...job, recoveryInventoryAudit: { at: new Date().toISOString(), matches } }, revision: Number(record.data.revision) + 1 }).eq("id", jobId).eq("revision", record.data.revision).eq("pending", false);
-      if (audit.error) throw Error("Abgleichsnachweis konnte nicht gespeichert werden.");
-      throw Error("Aktive Ersatzangebote gefunden; Artikelnummern im Auftragsnachweis gespeichert. Keine Neuerstellung.");
+    for (const match of matches) {
+      const current = await step.run(`recovery-active-${match.id}`, () => call("GetItem", `<ItemID>${match.id}</ItemID><DetailLevel>ReturnAll</DetailLevel>`));
+      assertTradingSuccess(current);
+      const raw = current.Item;
+      if (raw?.SellingStatus?.ListingStatus !== "Active") continue;
+      if (String(raw.Seller?.UserID).toLowerCase() !== job.seller) throw Error("Fremdes Ersatzangebot.");
+      activeMatches.push(match);
+      const source = rows.find(row => row.listing.id === match.id || row.listing.sku === match.sku);
+      if (source && (!existing.has(source.id) || raw.Title === source.backup!.payload.Title))
+        existing.set(source.id, match);
     }
     const images = imageStore(job.account);
-    for (const row of rows) {
+    for (const row of rows.filter(row => !existing.has(row.id))) {
       await step.run(`recovery-images-${row.id}`, () => restoreImages(row.backup!, images).then(() => true));
       const result = await step.run(`recovery-source-${row.id}`, () => call("GetItem", `<ItemID>${row.listing.id}</ItemID><DetailLevel>ReturnAll</DetailLevel>`));
       assertTradingSuccess(result);
@@ -160,18 +168,20 @@ async function prepareMissingListingRecovery(jobId: string, step: { run: (id: st
     throw Error("Gesicherte Auftragsfreigabe fehlt.");
   for (const row of rows) {
     row.outgoing!.Title = row.backup!.payload.Title;
-    row.phase = "create_requested";
-    // The owner confirmed absence and the complete active inventory was checked.
-    // Reuse the original UUID so eBay can still reject a duplicate submission.
-    row.createAttempted = false;
+    const match = existing.get(row.id);
+    row.phase = match ? (match.id === row.listing.id ? "skipped" : "created") : "create_requested";
+    row.createAttempted = Boolean(match && match.id !== row.listing.id);
+    if (match && match.id !== row.listing.id) row.newId = match.id;
     row.error = undefined;
     row.nextAttemptAt = undefined;
     row.attempts = 0;
-    row.history.push({ phase: "create_requested", at: new Date().toISOString(), note: missingListingRecovery });
+    row.history.push({ phase: row.phase, at: new Date().toISOString(), note: missingListingRecovery });
+    if (match) row.history.push({ phase: row.phase, at: new Date().toISOString(),
+      note: `Vorhandenes aktives Angebot bei eBay bestätigt: https://www.ebay.de/itm/${match.id}. Keine doppelte Erstellung.` });
   }
   job.paused = false;
   const saved = await db.from("relister_jobs").update({
-    document: job, pending: true, revision: Number(record.data.revision) + 1,
+    document: { ...job, recoveryInventoryAudit: { at: new Date().toISOString(), matches: activeMatches } }, pending: true, revision: Number(record.data.revision) + 1,
     updated_at: new Date().toISOString(),
   }).eq("id", jobId).eq("revision", record.data.revision).eq("pending", false).select("id").maybeSingle();
   if (saved.error || !saved.data) throw Error("Auftrag inzwischen geändert; Wiederherstellung nicht gestartet.");
