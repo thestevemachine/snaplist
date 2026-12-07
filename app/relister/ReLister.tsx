@@ -128,6 +128,12 @@ export default function ReLister() {
   const recoveryDone = recoveryProgress.filter(item => item.state === "done").length;
   const recoveryAttention = recoveryProgress.filter(item => item.state === "attention").length;
   const recoveryPending = recoveryProgress.some(item => item.state === "running" || item.state === "waiting");
+  useEffect(() => {
+    if (bulkStarting || !recoveryProgress.length || recoveryDone !== recoveryProgress.length) return;
+    recoveryBatchRef.current = undefined;
+    setRecoveryBatch(undefined);
+    try { localStorage.removeItem(RECOVERY_BATCH_KEY); } catch { /* Optional local continuity only. */ }
+  }, [bulkStarting, recoveryDone, recoveryProgress.length]);
   const selectedItems = selection
     .map((id) => items.find((item) => item.id === id))
     .filter((item): item is Listing => Boolean(item));
@@ -316,7 +322,7 @@ export default function ReLister() {
   return (
     <main className="container relister-page">
       <h1>Re-Lister</h1>
-      {recoveryProgress.length > 0 && <section className="panel" aria-label="Fortschritt der Wiederherstellung" aria-live="polite">
+      {recoveryProgress.length > recoveryDone && <section className="panel" aria-label="Fortschritt der Wiederherstellung" aria-live="polite">
         <h2>{bulkStarting ? <><ProgressRing /> Alle offenen Fälle werden gestartet …</> : recoveryPending
           ? <><ProgressRing /> Offene Fälle werden bearbeitet</> : recoveryAttention ? "Wiederherstellung weiterhin offen" : "Prüfung der offenen Fälle beendet"}</h2>
         <p><strong>{recoveryDone} von {recoveryProgress.length} geklärt</strong>
