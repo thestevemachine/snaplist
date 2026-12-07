@@ -181,3 +181,33 @@ describe("durable re-list simulation", () => {
     expect(g.job.rows[0].newId).toBeUndefined();
   });
 });
+it("accepts an explicitly approved existing price without changing the saved creation request", async () => {
+  const { job, repo } = fixture();
+  const row = job.rows[0], adapter = new Simulation(job.rows);
+  row.backup = await adapter.backup(row, job.account);
+  row.outgoing = structuredClone(row.backup.payload);
+  const outgoing = structuredClone(row.outgoing);
+  row.phase = "created"; row.newId = "100000000002"; row.recoveryRequired = true;
+  row.acceptExistingPrice = true;
+  const target = row.targetCents;
+  adapter.read = async () => ({ ...row.listing, priceCents: 5599 });
+  adapter.compare = vi.fn(async (_id: string, _backup: unknown, price: number, payload?: { StartPrice: string }) => price === 5599 && payload?.StartPrice === "55.99");
+  adapter.end = vi.fn(); adapter.create = vi.fn();
+  await advance(job, row, adapter, repo);
+  expect(row.phase).toBe("completed");
+  expect(row.acceptedPriceCents).toBe(5599);
+  expect(row.targetCents).toBe(target);
+  expect(row.outgoing).toEqual(outgoing);
+  expect(adapter.end).not.toHaveBeenCalled(); expect(adapter.create).not.toHaveBeenCalled();
+});
+it("does not skip other mismatches when accepting the existing price", async () => {
+  const { job, repo } = fixture();
+  const row = job.rows[0], adapter = new Simulation(job.rows);
+  row.backup = await adapter.backup(row, job.account);
+  row.phase = "created"; row.newId = "100000000002"; row.recoveryRequired = true; row.acceptExistingPrice = true;
+  adapter.read = async () => ({ ...row.listing, priceCents: 5599 });
+  adapter.compare = async () => false;
+  await advance(job, row, adapter, repo);
+  expect(row.phase).toBe("review"); expect(row.recoveryRequired).toBe(true);
+  expect(row.acceptedPriceCents).toBeUndefined();
+});

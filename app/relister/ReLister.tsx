@@ -744,7 +744,7 @@ export default function ReLister() {
                         <div className="relister-history-meta">
                           <span>SKU {r.listing.sku || "—"}</span>
                           <span>Ursprünglich eingestellt: {dateTime(r.listing.started)}</span>
-                          <span>{eur(r.originalCents)} → {eur(r.targetCents)}</span>
+                          <span>{eur(r.originalCents)} → {eur(r.acceptedPriceCents ?? r.targetCents)}{r.acceptedPriceCents !== undefined && " · aktueller eBay-Preis übernommen"}</span>
                         </div>
                         {publicationFinished(r) ? (
                           <div className="relister-history-result">

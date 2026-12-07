@@ -121,6 +121,8 @@ export type Phase =
   | "review"
   | "skipped";
 export type Row = {
+  acceptExistingPrice?: boolean;
+  acceptedPriceCents?: number;
   recoveryRequired?: boolean;
   originalActiveObservedAt?: number;
   recoveryPackage?: { path: string; sha256: string; verifiedAt: string };

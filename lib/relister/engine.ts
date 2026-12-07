@@ -341,12 +341,23 @@ export async function advance(
       await repo.save(job);
     }
     if (row.phase === "created") {
+      // An explicit owner decision can accept the price of an existing listing.
+      // Keep the original request immutable and still compare every other field.
+      let comparisonPrice = row.targetCents;
+      let comparisonPayload = row.outgoing;
+      if (row.acceptExistingPrice === true && row.newId && row.recoveryRequired) {
+        const existing = await adapter.read(row.newId);
+        if (!Number.isSafeInteger(existing.priceCents) || existing.priceCents <= 0)
+          throw Error("Aktueller eBay-Preis konnte nicht bestätigt werden.");
+        comparisonPrice = existing.priceCents;
+        comparisonPayload = { ...(row.outgoing ?? row.backup!.payload), StartPrice: (comparisonPrice / 100).toFixed(2) };
+      }
       if (
         !(await adapter.compare(
           row.newId!,
           row.backup!,
-          row.targetCents,
-          row.outgoing,
+          comparisonPrice,
+          comparisonPayload,
         ))
       )
         throw Error(
@@ -354,6 +365,11 @@ export async function advance(
         );
       row.error = undefined;
       row.nextAttemptAt = undefined;
+      if (row.acceptExistingPrice === true && row.recoveryRequired) {
+        row.acceptedPriceCents = comparisonPrice;
+        row.history.push({ at: new Date().toISOString(), phase: row.phase,
+          note: `Aktuellen eBay-Preis ${(comparisonPrice / 100).toFixed(2)} EUR gemäß ausdrücklicher Besitzerfreigabe übernommen; übrige Angebotsdaten vollständig nachgeprüft.` });
+      }
       row.recoveryRequired = false;
       await repo.completed?.(job, row);
       transition(
