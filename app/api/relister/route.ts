@@ -1,3 +1,4 @@
+import { includeTrackedRecoveries } from "@/lib/relister/recovery-tracking";
 import { requestRecovery, unsafePhases } from "@/lib/relister/recovery";
 import { withDeadline } from "@/lib/network";
 import { randomUUID } from "node:crypto";
@@ -88,11 +89,12 @@ async function handle(req: NextRequest) {
           },
         }, { headers: { "Cache-Control": "private, no-store" } });
       }
+      const historyJobs = await includeTrackedRecoveries(account.id, await jobs(account.id), params.get("recoveryJobs"), getJob);
       return NextResponse.json(
         {
           ok: true,
           catalog: await catalog(account.id),
-          jobs: (await jobs(account.id)).map((job) => ({
+          jobs: historyJobs.map((job) => ({
             ...job,
             rows: job.rows.map(({ backup: _backup, outgoing: _outgoing, ...row }) => ({
               ...row,

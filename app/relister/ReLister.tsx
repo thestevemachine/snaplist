@@ -132,7 +132,9 @@ export default function ReLister() {
     .map((id) => items.find((item) => item.id === id))
     .filter((item): item is Listing => Boolean(item));
   async function load() {
-    const response = await fetch("/api/relister", { cache: "no-store" });
+    const trackedIds = recoveryBatchRef.current?.groups.map(group => group.jobId) ?? [];
+    const tracking = trackedIds.length ? `?recoveryJobs=${encodeURIComponent(trackedIds.join(","))}` : "";
+    const response = await fetch(`/api/relister${tracking}`, { cache: "no-store" });
     const data = await response.json();
     if (!data.ok) throw Error(data.error);
     const listings = filtered(data.catalog?.listings ?? [], "", "oldest").slice(0, 25);
@@ -146,8 +148,8 @@ export default function ReLister() {
     browserRunner.current = data.runner === "browser";
     const explicitlyPending = (data.jobs ?? []).find((job: Job) => job.id === activeJob.current && hasPendingRows(job));
     if (activeJob.current && !explicitlyPending) activeJob.current = undefined;
-    const acceptedJobs = new Set(recoveryBatchRef.current?.groups.filter(group => group.state === "accepted").map(group => group.jobId));
-    const bulkPending = (data.jobs ?? []).filter((job: Job) => acceptedJobs.has(job.id) && hasPendingRows(job));
+    const submittedJobs = new Set(recoveryBatchRef.current?.groups.filter(group => group.state !== "starting").map(group => group.jobId));
+    const bulkPending = (data.jobs ?? []).filter((job: Job) => submittedJobs.has(job.id) && hasPendingRows(job));
     // Only IDs explicitly submitted through the bulk button may use this
     // lease-protected fallback, including a failed background-event handoff.
     const fallback = bulkPending.length ? bulkPending[recoveryCursor.current++ % bulkPending.length] : undefined;
@@ -189,7 +191,7 @@ export default function ReLister() {
           const response = await fetch("/api/relister?view=status", { cache: "no-store" });
           const data = await response.json();
           if (!data.ok) throw Error(data.error);
-          if (active && (activeJob.current || browserRunner.current || statusVersion.current !== data.version)) {
+          if (active && (activeJob.current || browserRunner.current || recoveryBatchRef.current?.groups.some(group => group.state !== "starting") || statusVersion.current !== data.version)) {
             await load();
             statusVersion.current = data.version;
           }
