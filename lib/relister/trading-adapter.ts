@@ -308,6 +308,17 @@ export class TradingAdapter implements Adapter {
     // Never use an absent result as permission to publish again. Only matching
     // SKUs need expensive GetItem calls; confirm UUID AND actual active status.
     if (!context?.sku || !/^[A-F0-9]{32}$/.test(uuid)) return "unknown";
+    // eBay's global seller UUID prevents a second creation. Explicit recovery
+    // can replay the immutable request instead of scanning thousands of items.
+    if (context.retrySameUuid && !(context.progress?.matches?.length))
+      return context.retrySameUuid();
+    if (context.progress?.matches?.length === 1) {
+      const existing = await this.raw(context.progress.matches[0]);
+      if (existing.SellingStatus?.ListingStatus === "Active" &&
+          String(existing.SKU ?? "") === context.sku &&
+          [uuid, `snaplist-relister:${uuid}`].includes(String(existing.ApplicationData ?? "")))
+        return String(existing.ItemID);
+    }
     let page = context.progress?.page ?? 1;
     const matches = new Set(context.progress?.matches ?? []);
     for (let scanned = 0; scanned < 5; scanned++) {
@@ -382,15 +393,16 @@ export class TradingAdapter implements Adapter {
   async compare(id: string, backup: Backup, target: number, payload?: Payload) {
     this.mismatches = [];
     const actual = await this.read(id);
-    if (
-      actual.seller.trim().toLowerCase() !== this.seller.trim().toLowerCase() ||
-      actual.site !== "Germany" ||
-      !actual.active ||
-      actual.priceCents !== target ||
-      actual.quantity !== (payload ?? backup.payload).Quantity ||
-      actual.currency !== "EUR"
-    )
-      return false;
+    const checks: [string, boolean][] = [
+      ["Verkäufer", actual.seller.trim().toLowerCase() === this.seller.trim().toLowerCase()],
+      ["Marktplatz", actual.site === "Germany"],
+      ["Aktiv", actual.active],
+      ["Preis", actual.priceCents === target],
+      ["Bestand", actual.quantity === (payload ?? backup.payload).Quantity],
+      ["Währung", actual.currency === "EUR"],
+    ];
+    this.mismatches = checks.filter(([, matches]) => !matches).map(([field]) => field);
+    if (this.mismatches.length) return false;
     const raw = await this.raw(id);
     const fields = publicationPayload(raw);
     const expected = payload ?? {

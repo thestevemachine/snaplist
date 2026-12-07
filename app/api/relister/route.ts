@@ -74,11 +74,12 @@ async function handle(req: NextRequest) {
             const item = await source.item(id);
             return { id, seller: item.Seller?.UserID, site: item.Site, sku: item.SKU,
               title: item.Title, status: item.SellingStatus?.ListingStatus,
-              applicationData: item.ApplicationData, profiles: item.SellerProfiles };
+              applicationData: item.ApplicationData, profiles: item.SellerProfiles,
+              price: item.SellingStatus?.CurrentPrice, quantity: item.Quantity, sold: item.SellingStatus?.QuantitySold, currency: item.Currency };
           } catch { return { id, error: "eBay-Status derzeit nicht abrufbar" }; }
         }));
         return NextResponse.json({ ok: true, sku: row.listing.sku, phase: row.phase,
-          expectedUuid: row.uuid, newId: row.newId, error: row.error, listings },
+          expectedUuid: row.uuid, expectedPriceCents: row.targetCents, expectedQuantity: row.outgoing?.Quantity, newId: row.newId, error: row.error, listings },
           { headers: { "Cache-Control": "private, no-store" } });
       }
       if (params.get("view") === "status") {

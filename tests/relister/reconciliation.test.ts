@@ -38,7 +38,7 @@ it("checkpoints bounded pages and resumes after a serialized restart", async () 
   expect(progress.page).toBe(6);
   expect(call.mock.calls.filter(([name]) => name === "GetMyeBaySelling")).toHaveLength(5);
   expect(await adapter.reconcile(uuid, { sku: "target", progress, checkpoint })).toBe("100000000002");
-  expect(call.mock.calls.filter(([name]) => name === "GetMyeBaySelling")[5][1]).toContain("<PageNumber>6</PageNumber>");
+  expect(call.mock.calls.filter(([name]) => name === "GetMyeBaySelling")).toHaveLength(5); // Revalidate the persisted UUID candidate directly.
 });
 it("never treats stale ended search results or an empty result as permission to recreate", async () => {
   const { adapter, call } = fixture();
@@ -115,21 +115,17 @@ it("still rejects a different seller during recovery search", async () => {
   });
   await expect(adapter.reconcile(uuid, { sku: "target", checkpoint: async () => {} })).rejects.toThrow("Verkäufer");
 });
-it("allows explicit identical-UUID recovery only after a complete empty scan", async () => {
-  const { adapter, call } = fixture(7);
-  const original = call.getMockImplementation()!;
-  call.mockImplementation(async (name, body) => {
-    const response = await original(name, body);
-    if (name === "GetItem") response.Item.ApplicationData = "different";
-    return response;
-  });
+it("uses the identical-UUID recovery protocol only when explicitly supplied", async () => {
+  const { adapter, call } = fixture(92);
   const retrySameUuid = vi.fn(async () => "100000000004");
-  let progress: any;
-  const checkpoint = async (value: any) => { progress = value; };
-  await expect(adapter.reconcile(uuid, { sku: "target", checkpoint, retrySameUuid })).rejects.toBeInstanceOf(ReconciliationPending);
-  expect(retrySameUuid).not.toHaveBeenCalled();
-  expect(await adapter.reconcile(uuid, { sku: "target", checkpoint, progress, retrySameUuid })).toBe("100000000004");
+  expect(await adapter.reconcile(uuid, { sku: "target", checkpoint: async () => {}, retrySameUuid })).toBe("100000000004");
   expect(retrySameUuid).toHaveBeenCalledOnce();
+  expect(call).not.toHaveBeenCalled();
+});
+it("rechecks an already discovered UUID candidate without scanning the entire inventory again", async () => {
+  const { adapter, call } = fixture(92);
+  expect(await adapter.reconcile(uuid, { sku: "target", progress: { page: 89, matches: ["100000000002"] }, checkpoint: async () => {} })).toBe("100000000002");
+  expect(call.mock.calls.map(([name]) => name)).toEqual(["GetItem"]);
 });
 it("uses eBay's duplicate UUID response only for a confirmed owned active matching listing", async () => {
   const { adapter, call } = fixture();

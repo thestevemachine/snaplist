@@ -287,8 +287,8 @@ export async function advance(
         ? await adapter.reconcile(row.uuid, {
             sku: row.listing.sku,
             // eBay documents retrying the identical Add request/UUID after an
-            // ambiguous response. Only explicit recovery, after a full empty
-            // inventory scan, may use this path; preserve the saved payload.
+            // ambiguous response. Only explicit recovery may use this path;
+            // preserve the saved payload and UUID; eBay rejects duplicates.
             ...(row.recoveryRequired && row.outgoing && row.history.some(entry =>
               entry.note === "Wiederherstellung ausdrücklich angefordert; ursprüngliche Erstellungskennung und Sicherung bleiben erhalten.") ? {
               retrySameUuid: async () => {
@@ -297,7 +297,7 @@ export async function advance(
                 const verification = await adapter.verify(row.backup!, row.targetCents, row.outgoing, row.uuid);
                 if (verification.feeCents !== 0) throw Error("Geänderte Gebühren: neue Freigabe erforderlich.");
                 row.history.push({ at: new Date().toISOString(), phase: row.phase,
-                  note: "Vollständiger Abgleich ohne Treffer; identische eBay-Erstellungskennung zur gesicherten Wiederholung verwendet." });
+                  note: "Identische eBay-Erstellungskennung zur gesicherten Wiederholung verwendet; eBay verhindert eine doppelte Erstellung." });
                 await repo.save(job);
                 return adapter.create(row.outgoing!, row.uuid);
               },
