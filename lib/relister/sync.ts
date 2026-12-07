@@ -1,11 +1,11 @@
 import { accountDb } from "../accounts/server";
 import { accountScope } from "../accounts/context";
 import { sellerAccessToken } from "../ebay/session";
-import { assertTradingSuccess, list } from "../ebay/trading";
+import { assertTradingSuccess } from "../ebay/trading";
 import { productionTransport } from "./trading-adapter";
 import { backgroundAccount, realAdapter } from "./runtime";
-import { normalize } from "./ebay";
-import { saveCatalog } from "./store";
+import { reader } from "./ebay";
+import { saveCatalog, unreplacedListings } from "./store";
 import type { Listing } from "./domain";
 export type SyncState = {
   stage: "pages" | "details" | "done";
@@ -47,19 +47,10 @@ export async function syncStep(account: string) {
       if (user.User?.UserID !== record.seller)
         throw Error("Verkäuferkonto geändert.");
       if (state.stage === "pages") {
-        const r = await call(
-          "GetMyeBaySelling",
-          `<ActiveList><Include>true</Include><Sort>StartTime</Sort><Pagination><EntriesPerPage>25</EntriesPerPage><PageNumber>1</PageNumber></Pagination></ActiveList>`,
-        );
-        assertTradingSuccess(r);
-        const pages = Number(r.ActiveList?.PaginationResult?.TotalNumberOfPages);
-        if (!Number.isSafeInteger(pages) || pages < 0)
-          throw Error("Pagination fehlt.");
-        state.items = selectionWindow(
-          list<any>(r.ActiveList?.ItemArray?.Item).map((raw) =>
-            normalize(raw, record.seller),
-          ),
-        );
+        const ebay = await reader();
+        if (ebay.seller !== record.seller) throw Error("Verkäuferkonto geändert.");
+        state.items = selectionWindow(await ebay.first25(items =>
+          unreplacedListings(account, record.seller, items)));
         state.page = 1;
         state.cursor = 0;
         state.stage = "details";

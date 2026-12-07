@@ -139,3 +139,20 @@ it("loads only the first 25 summaries without starting full checks or relisting"
   expect(mock.call.mock.calls.map(c=>c[1])).toEqual(["GetUser","GetMyeBaySelling"]);
   expect(mock.call.mock.calls[1][2]).toContain("<EntriesPerPage>25</EntriesPerPage><PageNumber>1</PageNumber>");
 });
+it("backfills the oldest 25 after excluding a confirmed predecessor without checking item details", async () => {
+  mock.call.mockClear();
+  mock.call.mockImplementation(async (_t:string, name:string,body:string) => name === "GetUser"
+    ? { User: { UserID: "seller" } }
+    : { ActiveList: { PaginationResult: { TotalNumberOfPages: 2 }, ItemArray: { Item: Array.from({length:25},(_,i)=>({
+      ItemID:String(100000+i+(body.includes('<PageNumber>2</PageNumber>')?25:0)), Title:'Frame',
+    })) } } });
+  const rows = await (await reader()).first25(async items=>items.filter(item=>item.id!=="100000"));
+  expect(rows).toHaveLength(25);
+  expect(rows.map(row=>row.id)).not.toContain('100000');
+  expect(rows[0].id).toBe('100001'); expect(rows[24].id).toBe('100025');
+  expect(mock.call.mock.calls.map(c=>c[1])).toEqual(['GetUser','GetMyeBaySelling','GetMyeBaySelling']);
+});
+it("never saves a partial replacement selection when eligibility cannot be checked", async () => {
+  mock.call.mockClear();
+  await expect((await reader()).first25(async ()=>{throw Error('history unavailable');})).rejects.toThrow('history unavailable');
+});

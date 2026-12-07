@@ -16,6 +16,15 @@ function check(error: unknown) {
     );
   }
 }
+export async function unreplacedListings(account: string, seller: string, listings: Listing[]) {
+  if (!listings.length) return listings;
+  const { data, error } = await accountDb().from("relister_lineage")
+    .select("old_id,new_id").eq("account_id", account).eq("seller", seller)
+    .in("old_id", listings.map(item => item.id));
+  check(error);
+  const retired = new Set((data ?? []).filter(row => row.new_id && row.new_id !== row.old_id).map(row => row.old_id));
+  return listings.filter(item => !retired.has(item.id));
+}
 export async function catalog(account: string) {
   const { data, error } = await accountDb()
     .from("relister_catalog")
@@ -23,17 +32,17 @@ export async function catalog(account: string) {
     .eq("account_id", account)
     .maybeSingle();
   check(error);
-  return data as {
-    seller: string;
-    listings: Listing[];
-    synced_at: string;
-  } | null;
+  if (!data) return null;
+  return { ...data, listings: await unreplacedListings(account, data.seller, data.listings as Listing[]) } as {
+    seller: string; listings: Listing[]; synced_at: string;
+  };
 }
 export async function saveCatalog(
   account: string,
   seller: string,
   listings: Listing[],
 ) {
+  listings = await unreplacedListings(account, seller, listings);
   const old = await catalog(account);
   const previous = new Map(old?.listings.map((l) => [l.id, l]));
   let lineageRows: {

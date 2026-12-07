@@ -35,16 +35,23 @@ export async function reader() {
         )
       ).Item as Data;
     },
-    async first25(): Promise<Listing[]> {
-      const r = await call("GetMyeBaySelling",
-        "<ActiveList><Include>true</Include><Sort>StartTime</Sort><Pagination><EntriesPerPage>25</EntriesPerPage><PageNumber>1</PageNumber></Pagination></ActiveList>");
-      const pages = Number(r.ActiveList?.PaginationResult?.TotalNumberOfPages);
-      if (!Number.isSafeInteger(pages) || pages < 0) throw Error("Unvollständige Angebotsliste.");
-      // Loading the selection list does not run 25 full image/risk checks.
-      // Each selected source is still fully checked by the existing engine before ending it.
-      return list<Data>(r.ActiveList?.ItemArray?.Item).slice(0, 25).map(raw => ({
-        ...normalize(raw, seller), catalogOnly: true,
-      }));
+    async first25(eligible: (items: Listing[]) => Promise<Listing[]> = async items => items): Promise<Listing[]> {
+      const found = new Map<string, Listing>();
+      for (let page = 1; page <= 20; page++) {
+        const r = await call("GetMyeBaySelling",
+          `<ActiveList><Include>true</Include><Sort>StartTime</Sort><Pagination><EntriesPerPage>25</EntriesPerPage><PageNumber>${page}</PageNumber></Pagination></ActiveList>`);
+        const pages = Number(r.ActiveList?.PaginationResult?.TotalNumberOfPages);
+        if (!Number.isSafeInteger(pages) || pages < 0 || pages > 1000)
+          throw Error("Unvollständige Angebotsliste.");
+        // eBay can return stale summaries of already replaced listings. Filter
+        // confirmed predecessors before taking 25, then backfill from next page.
+        const candidates = list<Data>(r.ActiveList?.ItemArray?.Item)
+          .filter(raw => !raw.SellingStatus?.ListingStatus || raw.SellingStatus.ListingStatus === "Active")
+          .map(raw => ({ ...normalize(raw, seller), catalogOnly: true }));
+        for (const item of await eligible(candidates)) found.set(item.id, item);
+        if (found.size >= 25 || page >= pages) return [...found.values()].slice(0, 25);
+      }
+      throw Error("Zu viele veraltete eBay-Einträge; vollständige Auswahl konnte nicht geladen werden. Bisherige Liste bleibt erhalten.");
     },
     async oldest(): Promise<string> {
       let page = 1,
