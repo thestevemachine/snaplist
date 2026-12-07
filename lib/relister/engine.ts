@@ -27,6 +27,7 @@ export interface Adapter {
   ended(id: string): Promise<boolean>;
   reconcile(uuid: string, context?: {
     sku: string;
+    retrySameUuid?(): Promise<string>;
     progress?: Row["reconciliation"];
     checkpoint(progress: NonNullable<Row["reconciliation"]>): Promise<void>;
   }): Promise<string | null | "unknown">;
@@ -285,6 +286,22 @@ export async function advance(
       const found = row.createAttempted
         ? await adapter.reconcile(row.uuid, {
             sku: row.listing.sku,
+            // eBay documents retrying the identical Add request/UUID after an
+            // ambiguous response. Only explicit recovery, after a full empty
+            // inventory scan, may use this path; preserve the saved payload.
+            ...(row.recoveryRequired && row.outgoing && row.history.some(entry =>
+              entry.note === "Wiederherstellung ausdrücklich angefordert; ursprüngliche Erstellungskennung und Sicherung bleiben erhalten.") ? {
+              retrySameUuid: async () => {
+                if (job.mode === "live" && !(await repo.authorized?.(job, row)))
+                  throw Error("Live-Freigabe fehlt oder ist abgelaufen.");
+                const verification = await adapter.verify(row.backup!, row.targetCents, row.outgoing, row.uuid);
+                if (verification.feeCents !== 0) throw Error("Geänderte Gebühren: neue Freigabe erforderlich.");
+                row.history.push({ at: new Date().toISOString(), phase: row.phase,
+                  note: "Vollständiger Abgleich ohne Treffer; identische eBay-Erstellungskennung zur gesicherten Wiederholung verwendet." });
+                await repo.save(job);
+                return adapter.create(row.outgoing!, row.uuid);
+              },
+            } : {}),
             progress: row.reconciliation,
             checkpoint: async (progress) => {
               row.reconciliation = progress;

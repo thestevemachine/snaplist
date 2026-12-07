@@ -12,7 +12,7 @@ export function recoveryPhase(row: Row): Row["phase"] {
     ? "create_requested" : "end_requested";
 }
 // Restart only the interrupted transition. Never reset UUID or createAttempted:
-// an uncertain Add response must still be reconciled, never sent a second time.
+// reconcile first; only eBay's identical-UUID recovery can repeat an ambiguous Add.
 export function requestRecovery(job: Job, ids: string[]) {
   const requested = new Set(ids);
   const rows = job.rows.filter(row => requested.has(row.id));

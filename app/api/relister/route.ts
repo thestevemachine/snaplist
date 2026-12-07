@@ -62,6 +62,25 @@ async function handle(req: NextRequest) {
   try {
     if (req.method === "GET") {
       const params = req.nextUrl.searchParams;
+      if (params.get("view") === "recovery-status") {
+        const job = await getJob(account.id, params.get("job") ?? "");
+        const row = job.rows.find(item => item.id === params.get("row"));
+        if (!row) throw Error("Artikel nicht gefunden.");
+        const source = await reader();
+        if (source.seller.toLowerCase() !== job.seller.toLowerCase()) throw Error("Verkäuferkonto stimmt nicht überein.");
+        const ids = [...new Set([row.listing.id, row.newId, ...(row.reconciliation?.matches ?? [])].filter(Boolean))].slice(0, 20) as string[];
+        const listings = await Promise.all(ids.map(async id => {
+          try {
+            const item = await source.item(id);
+            return { id, seller: item.Seller?.UserID, site: item.Site, sku: item.SKU,
+              title: item.Title, status: item.SellingStatus?.ListingStatus,
+              applicationData: item.ApplicationData, profiles: item.SellerProfiles };
+          } catch { return { id, error: "eBay-Status derzeit nicht abrufbar" }; }
+        }));
+        return NextResponse.json({ ok: true, sku: row.listing.sku, phase: row.phase,
+          expectedUuid: row.uuid, newId: row.newId, error: row.error, listings },
+          { headers: { "Cache-Control": "private, no-store" } });
+      }
       if (params.get("view") === "status") {
         const db = accountDb();
         const [jobState, syncState] = await Promise.all([

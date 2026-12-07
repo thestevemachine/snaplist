@@ -318,10 +318,10 @@ export default function ReLister() {
       <h1>Re-Lister</h1>
       {recoveryProgress.length > 0 && <section className="panel" aria-label="Fortschritt der Wiederherstellung" aria-live="polite">
         <h2>{bulkStarting ? <><ProgressRing /> Alle offenen Fälle werden gestartet …</> : recoveryPending
-          ? <><ProgressRing /> Offene Fälle werden bearbeitet</> : "Prüfung der offenen Fälle beendet"}</h2>
+          ? <><ProgressRing /> Offene Fälle werden bearbeitet</> : recoveryAttention ? "Wiederherstellung weiterhin offen" : "Prüfung der offenen Fälle beendet"}</h2>
         <p><strong>{recoveryDone} von {recoveryProgress.length} geklärt</strong>
           {recoveryAttention > 0 && ` · ${recoveryAttention} benötigen weitere Prüfung`}</p>
-        <progress aria-label="Geklärte Wiederherstellungen" value={recoveryDone + recoveryAttention} max={recoveryProgress.length} style={{width:"100%"}} />
+        <progress aria-label="Geklärte Wiederherstellungen" value={recoveryDone} max={recoveryProgress.length} style={{width:"100%"}} />
         <ul>{recoveryProgress.map(item => <li key={`${item.jobId}-${item.id}`}>
           <strong>SKU {item.row?.listing.sku || "—"}</strong> · {item.row?.listing.title || "Artikelstatus wird geladen"} · {item.label}
         </li>)}</ul>

@@ -91,3 +91,59 @@ it("does not classify validation failures or successful warnings as server outag
   transport.call.mockResolvedValueOnce(warning);
   expect(await productionTransport("fixture")("VerifyAddFixedPriceItem", "fixture")).toEqual(warning);
 });
+it("skips foreign-market same-SKU offers and accepts seller name casing", async () => {
+  const { adapter, call } = fixture();
+  const original = call.getMockImplementation()!;
+  call.mockImplementation(async (name, body) => {
+    const response = await original(name, body);
+    if (name === "GetMyeBaySelling") response.ActiveList.ItemArray.Item.push({ ItemID: "100000000003", SKU: "target" });
+    if (name === "GetItem") {
+      response.Item.Seller.UserID = "simulation";
+      if (body.includes("100000000003")) response.Item.Site = "UK";
+    }
+    return response;
+  });
+  expect(await adapter.reconcile(uuid, { sku: "target", checkpoint: async () => {} })).toBe("100000000002");
+});
+it("still rejects a different seller during recovery search", async () => {
+  const { adapter, call } = fixture();
+  const original = call.getMockImplementation()!;
+  call.mockImplementation(async (name, body) => {
+    const response = await original(name, body);
+    if (name === "GetItem") response.Item.Seller.UserID = "another-seller";
+    return response;
+  });
+  await expect(adapter.reconcile(uuid, { sku: "target", checkpoint: async () => {} })).rejects.toThrow("Verkäufer");
+});
+it("allows explicit identical-UUID recovery only after a complete empty scan", async () => {
+  const { adapter, call } = fixture(7);
+  const original = call.getMockImplementation()!;
+  call.mockImplementation(async (name, body) => {
+    const response = await original(name, body);
+    if (name === "GetItem") response.Item.ApplicationData = "different";
+    return response;
+  });
+  const retrySameUuid = vi.fn(async () => "100000000004");
+  let progress: any;
+  const checkpoint = async (value: any) => { progress = value; };
+  await expect(adapter.reconcile(uuid, { sku: "target", checkpoint, retrySameUuid })).rejects.toBeInstanceOf(ReconciliationPending);
+  expect(retrySameUuid).not.toHaveBeenCalled();
+  expect(await adapter.reconcile(uuid, { sku: "target", checkpoint, progress, retrySameUuid })).toBe("100000000004");
+  expect(retrySameUuid).toHaveBeenCalledOnce();
+});
+it("uses eBay's duplicate UUID response only for a confirmed owned active matching listing", async () => {
+  const { adapter, call } = fixture();
+  const original = call.getMockImplementation()!;
+  call.mockImplementation(async (name, body) => name === "AddFixedPriceItem" ? {
+    Ack: "Failure", Errors: [{ ErrorCode: "488", SeverityCode: "Error", ErrorParameters: [
+      { "@_ParamID": "0", Value: "1" }, { "@_ParamID": "1", Value: "100000000002" },
+    ] }],
+  } : original(name, body));
+  expect(await adapter.create({ Site: "Germany", Currency: "EUR", Quantity: 1, ListingType: "FixedPriceItem", SKU: "target" } as any, uuid)).toBe("100000000002");
+});
+it.each(["0", "missing"])("rejects duplicate UUID responses not attributable to this app (%s)", async app => {
+  const { adapter, call } = fixture();
+  call.mockResolvedValue({ Ack: "Failure", Errors: [{ ErrorCode: "488", SeverityCode: "Error",
+    ErrorParameters: [{ "@_ParamID": "0", Value: app }, { "@_ParamID": "1", Value: "100000000002" }] }] });
+  await expect(adapter.create({ Site: "Germany", Currency: "EUR", Quantity: 1, ListingType: "FixedPriceItem", SKU: "target" } as any, uuid)).rejects.toThrow("Doppelkennung");
+});

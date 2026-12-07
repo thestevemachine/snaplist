@@ -86,6 +86,19 @@ const policyComparable = (value: any, other: any): any => {
     delete result.PaymentMethods;
     delete result.PaymentInstructions;
   }
+  if (value.SellerProfiles) {
+    result.SellerProfiles = { ...value.SellerProfiles };
+    for (const [kind, id, name] of [
+      ["SellerShippingProfile", "ShippingProfileID", "ShippingProfileName"],
+      ["SellerReturnProfile", "ReturnProfileID", "ReturnProfileName"],
+      ["SellerPaymentProfile", "PaymentProfileID", "PaymentProfileName"],
+    ]) {
+      if (same(kind, id)) {
+        result.SellerProfiles[kind] = { ...value.SellerProfiles[kind] };
+        delete result.SellerProfiles[kind][name];
+      }
+    }
+  }
   return result;
 };
 // All side effects are injected, tested and guarded by a separate server grant.
@@ -139,7 +152,7 @@ export class TradingAdapter implements Adapter {
     assertTradingSuccess(r);
     if (!r.Item) throw Error("Angebot fehlt.");
     if (
-      String(r.Item.Seller?.UserID ?? "") !== this.seller ||
+      String(r.Item.Seller?.UserID ?? "").trim().toLowerCase() !== this.seller.trim().toLowerCase() ||
       r.Item.Site !== "Germany"
     )
       throw Error("Verkäufer/Marktplatz stimmt nicht überein.");
@@ -306,7 +319,18 @@ export class TradingAdapter implements Adapter {
       for (const item of list<any>(r.ActiveList?.ItemArray?.Item)) {
         if (String(item.SKU ?? "") !== context.sku &&
             ![uuid, `snaplist-relister:${uuid}`].includes(String(item.ApplicationData ?? ""))) continue;
-        const raw = await this.raw(String(item.ItemID));
+        const id = String(item.ItemID);
+        if (!/^\d{6,20}$/.test(id)) throw Error("Ungültige Artikelnummer.");
+        const detail = await this.call("GetItem",
+          `<ItemID>${xml(id)}</ItemID><DetailLevel>ReturnAll</DetailLevel><IncludeItemSpecifics>true</IncludeItemSpecifics>`);
+        assertTradingSuccess(detail);
+        const raw = detail.Item;
+        if (!raw) throw Error("Angebot fehlt.");
+        if (String(raw.Seller?.UserID ?? "").trim().toLowerCase() !== this.seller.trim().toLowerCase())
+          throw Error("Verkäufer stimmt nicht überein.");
+        // Same-SKU international offers are not German recovery candidates.
+        // Keep the strict Germany guard on every source/end/create operation.
+        if (raw.Site !== "Germany") continue;
         if (raw.SellingStatus?.ListingStatus === "Active" &&
             [uuid, `snaplist-relister:${uuid}`].includes(String(raw.ApplicationData ?? "")))
           matches.add(String(raw.ItemID));
@@ -314,7 +338,7 @@ export class TradingAdapter implements Adapter {
       if (page >= pages) {
         // A later delayed eBay update can be detected by the next bounded scan.
         await context.checkpoint({ page: 1, matches: [] });
-        return matches.size === 1 ? [...matches][0] : "unknown";
+        return matches.size === 1 ? [...matches][0] : matches.size === 0 && context.retrySameUuid ? await context.retrySameUuid() : "unknown";
       }
       page++;
       await context.checkpoint({ page, matches: [...matches] });
@@ -334,6 +358,20 @@ export class TradingAdapter implements Adapter {
     if (!/^[A-F0-9]{32}$/.test(uuid))
       throw Error("Wiederholungskennung ungültig.");
     const r = await this.call("AddFixedPriceItem", payloadXml(payload, uuid));
+    const duplicate = list<any>(r.Errors).find(error => String(error.ErrorCode) === "488" && error.SeverityCode === "Error");
+    if (duplicate) {
+      const parameters = list<any>(duplicate.ErrorParameters);
+      const fromThisApp = parameters.find(p => String(p["@_ParamID"]) === "0")?.Value;
+      const id = String(parameters.find(p => String(p["@_ParamID"]) === "1")?.Value ?? "");
+      if (String(fromThisApp) !== "1" || !/^\d{6,20}$/.test(id))
+        throw Error("eBay-Doppelkennung konnte nicht eindeutig zugeordnet werden.");
+      const existing = await this.raw(id);
+      if (existing.SellingStatus?.ListingStatus !== "Active" ||
+          String(existing.SKU ?? "") !== String(payload.SKU ?? "") ||
+          ![uuid, `snaplist-relister:${uuid}`].includes(String(existing.ApplicationData ?? "")))
+        throw Error("Angebot zur eBay-Erstellungskennung nicht sicher aktiv bestätigt.");
+      return id;
+    }
     assertTradingSuccess(r);
     if (!/^\d{6,20}$/.test(String(r.ItemID ?? "")))
       throw new TemporaryError(
@@ -345,7 +383,7 @@ export class TradingAdapter implements Adapter {
     this.mismatches = [];
     const actual = await this.read(id);
     if (
-      actual.seller !== this.seller ||
+      actual.seller.trim().toLowerCase() !== this.seller.trim().toLowerCase() ||
       actual.site !== "Germany" ||
       !actual.active ||
       actual.priceCents !== target ||

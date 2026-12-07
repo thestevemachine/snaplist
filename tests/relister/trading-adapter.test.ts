@@ -355,3 +355,15 @@ it.each([["73.80", "73.8", 7380], ["45.00", "45", 4500]])("accepts equivalent eB
   state.newItem.StartPrice = (cents / 100 + 0.01).toFixed(2);
   expect(await adapter.compare("100000000002", backup, cents, payload)).toBe(false);
 });
+it.each([
+  ["SellerShippingProfile", "ShippingProfileName"],
+  ["SellerReturnProfile", "ReturnProfileName"],
+  ["SellerPaymentProfile", "PaymentProfileName"],
+])("ignores renamed policy labels only with the same stable ID: %s", async (kind, name) => {
+  const { adapter, payload, state } = fixture();
+  const originalProfiles = JSON.parse(JSON.stringify(payload.SellerProfiles));
+  (state.newItem.SellerProfiles as any)[kind][name] = "Renamed policy";
+  const backup = { payload, settingsSnapshot: { SellerProfiles: originalProfiles } } as any;
+  expect(await adapter.compare("100000000002", backup, 4999, payload)).toBe(true);
+  expect(backup.settingsSnapshot.SellerProfiles).toEqual(originalProfiles);
+});
