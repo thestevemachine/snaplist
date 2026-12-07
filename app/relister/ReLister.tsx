@@ -1,4 +1,5 @@
 "use client";
+import { RECOVERY_BATCH_KEY, readRecoveryBatch, recoveryGroups, queueRecoveryGroups, recoveryBatchItems, type RecoveryBatch } from "@/lib/relister/recovery-batch";
 import { requiresRecovery, unsafePhases } from "@/lib/relister/recovery";
 import { useEffect, useMemo, useState, useRef } from "react";
 import { apiPost } from "@/lib/api-client";
@@ -93,6 +94,15 @@ export default function ReLister() {
     [retryingJob, setRetryingJob] = useState<string>(),
     [synced, setSynced] = useState(""),
     [sync, setSync] = useState<any>();
+  const [recoveryBatch, setRecoveryBatch] = useState<RecoveryBatch>();
+  const [bulkStarting, setBulkStarting] = useState(false);
+  const recoveryBatchRef = useRef<RecoveryBatch | undefined>(undefined);
+  const recoveryCursor = useRef(0);
+  function updateRecoveryBatch(batch: RecoveryBatch) {
+    recoveryBatchRef.current = batch;
+    setRecoveryBatch(batch);
+    try { localStorage.setItem(RECOVERY_BATCH_KEY, JSON.stringify(batch)); } catch { /* Optional local continuity only. */ }
+  }
   const advancing = useRef(false);
   const activeJob = useRef<string | undefined>(undefined);
   const statusVersion = useRef<string | undefined>(undefined);
@@ -114,6 +124,10 @@ export default function ReLister() {
   const rows = useMemo(() => filtered(items, query, "oldest"), [items, query]);
   const syncing = syncRequested;
   const recoveryJobs = jobs.filter(job => job.recoveryRequired);
+  const recoveryProgress = recoveryBatch ? recoveryBatchItems(recoveryBatch, jobs) : [];
+  const recoveryDone = recoveryProgress.filter(item => item.state === "done").length;
+  const recoveryAttention = recoveryProgress.filter(item => item.state === "attention").length;
+  const recoveryPending = recoveryProgress.some(item => item.state === "running" || item.state === "waiting");
   const selectedItems = selection
     .map((id) => items.find((item) => item.id === id))
     .filter((item): item is Listing => Boolean(item));
@@ -130,9 +144,14 @@ export default function ReLister() {
     setJobs(data.jobs ?? []);
     setSync(data.sync);
     browserRunner.current = data.runner === "browser";
-    const pending = (data.jobs ?? []).find((job: Job) => job.id === activeJob.current &&
-      hasPendingRows(job));
-    if (activeJob.current && !pending) activeJob.current = undefined;
+    const explicitlyPending = (data.jobs ?? []).find((job: Job) => job.id === activeJob.current && hasPendingRows(job));
+    if (activeJob.current && !explicitlyPending) activeJob.current = undefined;
+    const acceptedJobs = new Set(recoveryBatchRef.current?.groups.filter(group => group.state === "accepted").map(group => group.jobId));
+    const bulkPending = (data.jobs ?? []).filter((job: Job) => acceptedJobs.has(job.id) && hasPendingRows(job));
+    // Only IDs explicitly submitted through the bulk button may use this
+    // lease-protected fallback, including a failed background-event handoff.
+    const fallback = bulkPending.length ? bulkPending[recoveryCursor.current++ % bulkPending.length] : undefined;
+    const pending = explicitlyPending ?? fallback;
     if (pending && !advancing.current) {
       advancing.current = true;
       try {
@@ -142,7 +161,7 @@ export default function ReLister() {
       } finally { advancing.current = false; }
     }
   }
-  const hasRunningWork = syncing || jobs.some(job => recentWork(job, now)) || Boolean(activeJob.current);
+  const hasRunningWork = syncing || bulkStarting || recoveryPending || jobs.some(job => recentWork(job, now)) || Boolean(activeJob.current);
   const currentStalled = Boolean(currentJob && hasPendingRows(currentJob) && !recentWork(currentJob, now));
 
   useEffect(() => {
@@ -150,6 +169,10 @@ export default function ReLister() {
     const onVisibility = () => {
       if (document.visibilityState === "visible") refresh();
     };
+    try {
+      const savedBatch = readRecoveryBatch(localStorage.getItem(RECOVERY_BATCH_KEY));
+      if (savedBatch) { recoveryBatchRef.current = savedBatch; setRecoveryBatch(savedBatch); }
+    } catch { /* The server workflow also works when device storage is unavailable. */ }
     refresh();
     document.addEventListener("visibilitychange", onVisibility);
     return () => document.removeEventListener("visibilitychange", onVisibility);
@@ -215,6 +238,31 @@ export default function ReLister() {
     await action("confirm", { id: job.id, digest: job.previewDigest, itemIds: ready.map(row => row.id) });
   }
 
+  async function recoverAll() {
+    if (bulkStarting || busy) return;
+    const groups = recoveryGroups(jobs);
+    if (!groups.length) return;
+    setBulkStarting(true);
+    setBusy(true);
+    setMessage("");
+    updateRecoveryBatch({ createdAt: Date.now(), groups });
+    try {
+      await queueRecoveryGroups(groups, async group => {
+        const response = await apiPost("/api/relister", { action: "recover", id: group.jobId, itemIds: group.itemIds });
+        const data = await response.json();
+        if (!response.ok || !data.ok) throw Error(data.error || "Start nicht bestätigt.");
+        return data.job as Job;
+      }, (group, job) => {
+        if (job) setJobs(current => [...current.filter(existing => existing.id !== job.id), job]
+          .sort((a,b) => b.createdAt.localeCompare(a.createdAt)));
+        const batch = recoveryBatchRef.current!;
+        updateRecoveryBatch({ ...batch, groups: batch.groups.map(existing => existing.jobId === group.jobId ? group : existing) });
+      });
+      void load().catch(error => setMessage(error instanceof Error ? error.message : "Status konnte nicht geladen werden."));
+    } catch (error) { setMessage(error instanceof Error ? error.message : "Status konnte nicht geladen werden."); }
+    finally { setBulkStarting(false); setBusy(false); }
+  }
+
   async function action(action: string, extra: Record<string, unknown> = {}) {
     setBusy(true);
     if (action === "sync") setSyncRequested(true);
@@ -266,14 +314,28 @@ export default function ReLister() {
   return (
     <main className="container relister-page">
       <h1>Re-Lister</h1>
+      {recoveryProgress.length > 0 && <section className="panel" aria-label="Fortschritt der Wiederherstellung" aria-live="polite">
+        <h2>{bulkStarting ? <><ProgressRing /> Alle offenen Fälle werden gestartet …</> : recoveryPending
+          ? <><ProgressRing /> Offene Fälle werden bearbeitet</> : "Prüfung der offenen Fälle beendet"}</h2>
+        <p><strong>{recoveryDone} von {recoveryProgress.length} geklärt</strong>
+          {recoveryAttention > 0 && ` · ${recoveryAttention} benötigen weitere Prüfung`}</p>
+        <progress aria-label="Geklärte Wiederherstellungen" value={recoveryDone + recoveryAttention} max={recoveryProgress.length} style={{width:"100%"}} />
+        <ul>{recoveryProgress.map(item => <li key={`${item.jobId}-${item.id}`}>
+          <strong>SKU {item.row?.listing.sku || "—"}</strong> · {item.row?.listing.title || "Artikelstatus wird geladen"} · {item.label}
+        </li>)}</ul>
+      </section>}
       {recoveryJobs.length > 0 && <section className="panel" role="alert" aria-label="Wiederherstellung nötig">
         <h2>{recoveryJobs.some(job => job.rows.some(requiresRecovery)) ? "Sicherheitsstopp · Wiederherstellung offen" : "Gesichertes Angebot · Abschluss offen"}</h2>
         <p>Es werden keine weiteren Originalangebote beendet. Die Sicherungen offener Fälle werden nicht automatisch gelöscht. Diese Liste bleibt auch bei älteren Aufträgen sichtbar. Beim Fortsetzen werden Sicherung und eBay-Status erneut geprüft.</p>
+        <button className="relister-primary" disabled={busy || bulkStarting || recoveryPending}
+          onClick={() => void recoverAll()}>{bulkStarting ? <><ProgressRing /> Wird gestartet …</>
+            : recoveryPending ? <><ProgressRing /> Bearbeitung läuft …</> : "Alle offenen Fälle bearbeiten"}</button>
+        <p>Ein Klick stößt alle offenen Fälle gemeinsam an. Die gesicherte Verarbeitung prüft die Artikel der Reihe nach. Der Fortschritt steht direkt darüber.</p>
         {recoveryJobs.map(job => <div key={job.id}>
           {job.rows.filter(row => requiresRecovery(row) || unsafePhases.has(row.phase)).map(row => <p key={row.id}>
             <strong>SKU {row.listing.sku || "—"}</strong> · {row.listing.title} · Alt: {row.listing.id}
             {row.newId && <> · <a href={`https://www.ebay.de/itm/${encodeURIComponent(row.newId)}`}>Neues Angebot prüfen</a></>}
-            {(row.phase === "review" || job.paused || !recentWork(job, now)) && <button disabled={busy}
+            {(row.phase === "review" || job.paused || !recentWork(job, now)) && <button disabled={busy || recoveryPending}
               onClick={() => action("recover", { id: job.id, itemIds: [row.id] })}>Gesichert fortsetzen</button>}
             {row.phase !== "review" && <span> · Statusabgleich läuft</span>}
           </p>)}
