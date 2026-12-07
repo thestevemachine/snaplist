@@ -405,10 +405,17 @@ export class TradingAdapter implements Adapter {
     if (this.mismatches.length) return false;
     const raw = await this.raw(id);
     const fields = publicationPayload(raw);
-    const expected = payload ?? {
+    const expected = { ...(payload ?? {
       ...backup.payload,
       StartPrice: (target / 100).toFixed(2),
-    };
+    }) };
+    // GetItem adds blank lines around document wrapper tags. Preserve the full
+    // body markup, text, attributes, links and images; normalize only whitespace
+    // adjacent to html/head/body tags, never between inline content elements.
+    const descriptionFrame = (value: string) => value.trim()
+      .replace(/\s*(<\/?(?:html|head|body)\b[^>]*>)\s*/gi, "$1");
+    fields.Description = descriptionFrame(fields.Description);
+    expected.Description = descriptionFrame(expected.Description);
     // eBay may return 73.8 or 45 while our request uses 73.80 or 45.00.
     // Normalize only equivalent, valid money values; the live price was also
     // checked in cents above. Different or malformed prices must still fail.

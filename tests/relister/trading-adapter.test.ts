@@ -367,3 +367,14 @@ it.each([
   expect(await adapter.compare("100000000002", backup, 4999, payload)).toBe(true);
   expect(backup.settingsSnapshot.SellerProfiles).toEqual(originalProfiles);
 });
+it("ignores only blank lines around HTML document wrapper tags", async () => {
+  const { adapter, payload, state } = fixture();
+  payload.Description = '<html>\n<head>\n\n</head>\n<body ><p>135 mm</p><span>ohne</span> <span>Etui</span></body></html>';
+  state.newItem.Description = '<html>\n\n<head>\n\n\n</head>\n<body >\n\n<p>135 mm</p><span>ohne</span> <span>Etui</span>\n\n</body>\n</html>';
+  const backup = { payload, settingsSnapshot: { SellerProfiles: payload.SellerProfiles } } as any;
+  expect(await adapter.compare("100000000002", backup, 4999, payload)).toBe(true);
+  state.newItem.Description = state.newItem.Description.replace('135 mm', '140 mm');
+  expect(await adapter.compare("100000000002", backup, 4999, payload)).toBe(false);
+  state.newItem.Description = payload.Description.replace('</span> <span>', '</span><span>');
+  expect(await adapter.compare("100000000002", backup, 4999, payload)).toBe(false);
+});
