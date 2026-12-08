@@ -3,7 +3,7 @@ import { XMLBuilder } from "fast-xml-parser";
 import { assertTradingSuccess, tradingCall, list, xml } from "../ebay/trading";
 import { uploadOnePhoto } from "../ebay/photo-upload";
 import { availableQuantity, normalize, publicationPayload } from "./ebay";
-import { fetchImage } from "./images";
+import { fetchImage, publishableImages } from "./images";
 import { secureBackup, restoreImages, secureRecoveryPackage, type BackupStorage } from "./backup";
 import { completeRequiredData, profileFields, type RequiredDataSource } from "./required-data";
 import {
@@ -240,9 +240,13 @@ export class TradingAdapter implements Adapter {
       );
   }
   async prepare(backup: Backup, target: number): Promise<Payload> {
-    const images = await restoreImages(backup, this.storage),
+    const checked = await publishableImages(await restoreImages(backup, this.storage)),
+      images = checked.images,
       urls: string[] = [],
       title = await this.improveTitle(backup.payload.Title);
+    if (checked.omitted.length) this.sources.get(backup.listing.id)?.note?.(
+      `eBay-Platzhalter für nicht verfügbare Bilder ausgelassen (Bild ${checked.omitted.join(", ")}); ${images.length} große Originalfotos werden verwendet. Original-Bildsicherung bleibt vollständig erhalten.`);
+
     for (let i = 0; i < images.length; i++)
       urls.push(
         await this.upload(images[i], `relister-${backup.digest}-${i}.jpg`),

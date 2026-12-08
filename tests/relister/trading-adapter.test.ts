@@ -278,7 +278,8 @@ it("does not ignore handling time when a shipping policy is absent", async () =>
 
 it("full real-adapter code path backs bytes, restores EPS, verifies, ends once, creates once and compares", async () => {
   const f = fixture(),
-    files = new Map<string, Buffer>();
+    files = new Map<string, Buffer>(),
+    validPhoto = await sharp({create:{width:1600,height:1200,channels:3,background:"white"}}).jpeg().toBuffer();
   const adapter = new TradingAdapter(
     "account",
     "SIMULATION",
@@ -296,9 +297,9 @@ it("full real-adapter code path backs bytes, restores EPS, verifies, ends once, 
     }),
     async (_image, name) => `https://i.ebayimg.com/images/${name}`,
     async () => ({
-      data: fixtureImage,
-      mime: "image/png",
-      sha256: createHash("sha256").update(fixtureImage).digest("hex"),
+      data: validPhoto,
+      mime: "image/jpeg",
+      sha256: createHash("sha256").update(validPhoto).digest("hex"),
     }),
   );
   const job = preview("account", "SIMULATION", [sampleListing(id)], "6");
@@ -377,4 +378,24 @@ it("ignores only blank lines around HTML document wrapper tags", async () => {
   expect(await adapter.compare("100000000002", backup, 4999, payload)).toBe(false);
   state.newItem.Description = payload.Description.replace('</span> <span>', '</span><span>');
   expect(await adapter.compare("100000000002", backup, 4999, payload)).toBe(false);
+});
+it("keeps the immutable source backup but publishes only genuine large photos and records the omitted icon", async () => {
+  const { ebayPlaceholder } = await import('./ebay-placeholder-fixture');
+  const f=fixture(), files=new Map<string,Buffer>();
+  f.state.source.PictureDetails.PictureURL=['https://i.ebayimg.com/images/first','https://i.ebayimg.com/images/unavailable','https://i.ebayimg.com/images/last'];
+  const large=await sharp({create:{width:1600,height:1200,channels:3,background:'white'}}).jpeg().toBuffer();
+  const upload=vi.fn(async (_image:unknown,name:string)=>`https://i.ebayimg.com/images/${name}`);
+  const adapter=new TradingAdapter('account','SIMULATION',f.call,
+    {put:async(p,b)=>{files.set(p,b);},get:async p=>files.get(p)!},
+    async()=>({management:'trading',offers:'clear',promotion:'clear'}),upload,
+    async url=>{const data=url.endsWith('/unavailable')?ebayPlaceholder:large;return {data,mime:'image/jpeg',sha256:createHash('sha256').update(data).digest('hex')};});
+  const row=preview('account','SIMULATION',[sampleListing(id)],0).rows[0];
+  const note=vi.fn(); adapter.useSource(row.listing,undefined,note);
+  const backup=await adapter.backup(row,'account');
+  adapter.useSource(row.listing,backup,note);
+  const prepared=await adapter.prepare(backup,4999);
+  expect(prepared.PictureDetails.PictureURL).toHaveLength(2); expect(upload).toHaveBeenCalledTimes(2);
+  expect(backup.images).toHaveLength(3); expect(backup.payload.PictureDetails.PictureURL).toHaveLength(3);
+  expect(note).toHaveBeenCalledWith(expect.stringContaining('Bild 2'));
+  await expect(adapter.assertSnapshot(backup)).resolves.toBeUndefined();
 });

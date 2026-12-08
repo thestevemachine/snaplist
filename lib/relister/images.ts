@@ -100,3 +100,24 @@ export async function fetchImage(url: string) {
     sha256: createHash("sha256").update(data).digest("hex"),
   };
 }
+
+// Exact fingerprint of eBay's generic "image unavailable" icon. It is not a
+// product photograph, even when eBay serves it with HTTP 200 from a zoom URL.
+const unavailableImageSha256 = "a567462f4edd496bdf5cd00da5bbde64131c283e3cf396bfd58c0fac26b13d9a";
+export async function publishableImages<T extends { mediaType: string; data: string }>(images: T[]) {
+  const sharp = (await import("sharp")).default;
+  const usable: T[] = [], omitted: number[] = [];
+  for (const [index, image] of images.entries()) {
+    const bytes = Buffer.from(image.data, "base64");
+    if (createHash("sha256").update(bytes).digest("hex") === unavailableImageSha256) {
+      omitted.push(index + 1);
+      continue;
+    }
+    const { width, height } = await sharp(bytes, { limitInputPixels: 40_000_000 }).metadata();
+    if (!width || !height || Math.max(width, height) < 500)
+      throw Error(`Originalfoto ${index + 1} hat keine ausreichende Auflösung (${width ?? 0} × ${height ?? 0} px). Ein großes Originalfoto wird benötigt; das Bild wird nicht hochskaliert.`);
+    usable.push(image);
+  }
+  if (!usable.length) throw Error("Keine verfügbaren großen Originalfotos gefunden. Das Originalangebot bleibt erhalten.");
+  return { images: usable, omitted };
+}
