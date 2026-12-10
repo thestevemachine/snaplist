@@ -1,3 +1,6 @@
+import {auditSkus} from "@/lib/relister/sku-audit";
+import {sellerAccessToken} from "@/lib/ebay/session";
+import {tradingCall,assertTradingSuccess} from "@/lib/ebay/trading";
 import { includeTrackedRecoveries } from "@/lib/relister/recovery-tracking";
 import { requestRecovery, unsafePhases } from "@/lib/relister/recovery";
 import { withDeadline } from "@/lib/network";
@@ -63,6 +66,15 @@ async function handle(req: NextRequest) {
   try {
     if (req.method === "GET") {
       const params = req.nextUrl.searchParams;
+      if (params.get("view") === "sku-audit") {
+        const skus=(params.get("skus")??"").split(",").map(s=>s.trim()).filter(Boolean);
+        if(skus.length<1||skus.length>5||skus.some(s=>!/^\d{1,5}-\d{1,8}$/.test(s)))return NextResponse.json({ok:false,error:"Eine bis fünf gültige SKUs angeben."},{status:400});
+        const expectedSeller=params.get("seller")??"";
+        if(!/^[a-zA-Z0-9_.-]{1,80}$/.test(expectedSeller))return NextResponse.json({ok:false,error:"Verkäuferkonto angeben."},{status:400});
+        const token=await sellerAccessToken(undefined);if(!token)throw Error("eBay-Anmeldung erforderlich.");
+        const audit=await auditSkus(skus,expectedSeller,async(name,body)=>{const response=await tradingCall(token,name,body);assertTradingSuccess(response);return response;});
+        return NextResponse.json({ok:true,...audit},{headers:{"Cache-Control":"private, no-store"}});
+      }
       if (params.get("view") === "recovery-status") {
         const job = await getJob(account.id, params.get("job") ?? "");
         const row = job.rows.find(item => item.id === params.get("row"));
