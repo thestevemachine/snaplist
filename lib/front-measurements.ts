@@ -1,6 +1,6 @@
 import {automaticFrameWidth, WIDTH_RANGE_NOTE, cvRecordSchema,cvMeasurement} from "./cv-measurement";
 import {MEASUREMENT_PHOTO_PROMPT} from "./measurement-photos";
-import {lensReference} from "./lens-reference";
+import {calculationLensReference as lensReference} from "./lens-reference";
 import { isSunglasses } from "./category-selection";
 import { z } from "zod";
 import type { ListingResult } from "./types";
@@ -36,7 +36,7 @@ export const frontMeasurementSchema = z.object({
   photoIndex: z.number().int().min(0).max(24),
   imageSize: z.object({width:z.number().positive(),height:z.number().positive()}).optional(),
   referenceMm: z.number().positive().optional(),
-  referenceSource: z.enum(["label", "manual", "measurement"]).optional(),
+  referenceSource: z.enum(["label", "manual", "measurement", "estimate"]).optional(),
   referenceQuote: z.string().max(2000).optional(),
   referencePhotos: z.array(z.number().int().min(1).max(24)).max(24).optional(),
   lensWidthPx: z.number().positive().optional(),
@@ -100,6 +100,7 @@ export function calculateFrontMeasurement(
   const reference=ref.mm;
   result.referenceMm = reference;
   result.referenceSource = ref.source;
+  if(ref.source==="estimate") result.reasons.push("Schätzung: vorhandene Glasbreite als unbestätigte Referenz verwendet; Maße prüfen.");
   result.referenceQuote = ref.source === "manual" ? "Manuell bestätigte Scheibenbreite" : ref.quote;
   result.referencePhotos = ref.photos ?? [];
   if (!size || size.width < 300 || size.height < 150) {
@@ -286,7 +287,7 @@ export function recalculateStoredMeasurement(listing: ListingResult): FrontMeasu
  if(!m) return;
  if(m.cv)return cvMeasurement(m.cv,listing,m.photoIndex);
  if(!lensReference(listing)) return {method:"front-photo-ratio-v1",status:"unavailable",photoIndex:m.photoIndex,reasons:["Belegte Glasbreite fehlt. Glasbreite manuell eintragen oder Aufdruck prüfen."],observation:o,imageSize:m.imageSize} as FrontMeasurement;
- if(!o || !o.photoIndex) return;
+ if(!o || !o.photoIndex) return {method:"front-photo-ratio-v1",status:"unavailable",photoIndex:m.photoIndex,reasons:["Frontkonturen fehlen. Frontfoto für die Berechnung wählen."],referenceMm:lensReference(listing)?.mm} as FrontMeasurement;
  let size=m.imageSize;
  if(!size && m.lensWidthPx && m.lensHeightPx) {
   const w=((o.leftLens.right.x-o.leftLens.left.x)+(o.rightLens.right.x-o.rightLens.left.x))/2;

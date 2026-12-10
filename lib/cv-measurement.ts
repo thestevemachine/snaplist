@@ -1,5 +1,5 @@
 import {z} from 'zod';
-import {lensReference} from './lens-reference';
+import {calculationLensReference as lensReference} from './lens-reference';
 import type {ListingResult,ItemGroup} from './types';
 import type {FrontMeasurement} from './front-measurements';
 export const WIDTH_RANGE_NOTE = "Gesamtbreite außerhalb des üblichen Bereichs (130–143 mm). Grobe Schätzung, bitte nachmessen.";
@@ -19,7 +19,7 @@ export function cvKey(group:Pick<ItemGroup,'photoIds'|'evidencePhotoIds'>,listin
 export function cvMeasurement(record:CvRecord,listing:ListingResult,photoIndex:number,reasons:string[]=[]):FrontMeasurement{
  const ref=lensReference(listing);const result:FrontMeasurement={method:'opencv-boxing-v1',status:'unavailable',photoIndex,reasons:[...reasons,'OpenCV · vorläufige Schätzung, am Foto prüfen.'],cv:record};
  if(!ref){result.reasons.push('Belegte Glasbreite fehlt.');return result}
- result.referenceMm=ref.mm;result.referenceSource=ref.source;result.referenceQuote=ref.source==='manual'?'Manuell bestätigte Glasbreite':ref.quote;result.referencePhotos=ref.photos??[];
+ result.referenceMm=ref.mm;result.referenceSource=ref.source;if(ref.source==="estimate")result.reasons.push("Schätzung: vorhandene Glasbreite als unbestätigte Referenz verwendet; Maße prüfen.");result.referenceQuote=ref.source==='manual'?'Manuell bestätigte Glasbreite':ref.quote;result.referencePhotos=ref.photos??[];
  const parsed=cvPointsSchema.safeParse(record.points);if(!parsed.success){result.reasons.push('Glaskonturen fehlen oder sind ungültig.');return result}
  const p=parsed.data,[w,h]=record.size;result.imageSize={width:w,height:h};
  const pixel=(key:keyof CvPoints)=>{const v=p[key]!;return [v[0]*w,v[1]*h]};const centre=(a:keyof CvPoints,b:keyof CvPoints)=>{const x=pixel(a),y=pixel(b);return[(x[0]+y[0])/2,(x[1]+y[1])/2]};
