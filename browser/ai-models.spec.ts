@@ -509,7 +509,7 @@ test("unproven scale removes old automatic measurements without charging and pre
  await page.reload();await expandUnpostedCards(page);
  await expect(page.getByLabel("Gesamtbreite manuell (mm)",{exact:true})).toHaveValue("");
  await expect(page.getByLabel("Glashöhe manuell (mm)",{exact:true})).toHaveValue("35");
- await expect(page.getByRole("region",{name:"Brillenmaße"})).toContainText("ohne Referenz keine Berechnung");
+ await expect(page.getByRole("region",{name:"Brillenmaße"})).toContainText("unbestätigter Wert");
  await page.reload();await expandUnpostedCards(page);
  await expect(page.getByLabel("Gesamtbreite manuell (mm)",{exact:true})).toHaveValue("");expect(calls).toBe(0);
 });
