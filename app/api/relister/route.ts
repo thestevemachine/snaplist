@@ -71,9 +71,19 @@ async function handle(req: NextRequest) {
         if(skus.length<1||skus.length>5||skus.some(s=>!/^\d{1,5}-\d{1,8}$/.test(s)))return NextResponse.json({ok:false,error:"Eine bis fünf gültige SKUs angeben."},{status:400});
         const expectedSeller=params.get("seller")??"";
         if(!/^[a-zA-Z0-9_.-]{1,80}$/.test(expectedSeller))return NextResponse.json({ok:false,error:"Verkäuferkonto angeben."},{status:400});
-        const token=await sellerAccessToken(undefined);if(!token)throw Error("eBay-Anmeldung erforderlich.");
-        const audit=await auditSkus(skus,expectedSeller,async(name,body)=>{const response=await tradingCall(token,name,body);assertTradingSuccess(response);return response;});
-        return NextResponse.json({ok:true,...audit},{headers:{"Cache-Control":"private, no-store"}});
+        // Send headers immediately: a read-only audit can outlast browser navigation timeouts.
+        const encoder=new TextEncoder();
+        const stream=new ReadableStream({async start(controller){
+          controller.enqueue(encoder.encode('{"result":'));
+          try {
+            const token=await sellerAccessToken(undefined);if(!token)throw Error("eBay-Anmeldung erforderlich.");
+            const audit=await auditSkus(skus,expectedSeller,async(name,body)=>{const response=await tradingCall(token,name,body);assertTradingSuccess(response);return response;});
+            controller.enqueue(encoder.encode(JSON.stringify({ok:true,...audit})));
+          } catch {
+            controller.enqueue(encoder.encode(JSON.stringify({ok:false,error:"eBay-Prüfung derzeit nicht vollständig möglich."})));
+          } finally {controller.enqueue(encoder.encode('}'));controller.close();}
+        }});
+        return new NextResponse(stream,{headers:{"Content-Type":"application/json; charset=utf-8","Cache-Control":"private, no-store","X-Accel-Buffering":"no"}});
       }
       if (params.get("view") === "recovery-status") {
         const job = await getJob(account.id, params.get("job") ?? "");
