@@ -1,3 +1,4 @@
+import {categoryAspects} from "@/lib/ebay/taxonomy";
 import {auditSkus} from "@/lib/relister/sku-audit";
 import {sellerAccessToken} from "@/lib/ebay/session";
 import {tradingCall,assertTradingSuccess} from "@/lib/ebay/trading";
@@ -66,6 +67,12 @@ async function handle(req: NextRequest) {
   try {
     if (req.method === "GET") {
       const params = req.nextUrl.searchParams;
+      if (params.get("view") === "category-audit") {
+        const ids=[...new Set((params.get("categories")??"").split(","))];
+        if(ids.length<1||ids.length>2||ids.some(id=>!/^\d{1,12}$/.test(id)))return NextResponse.json({ok:false,error:"Eine oder zwei gültige Kategorien angeben."},{status:400});
+        const categories=await Promise.all(ids.map(async id=>({id,aspects:(await categoryAspects(id)).filter(a=>a.required||/^(Marke|Brand)$/i.test(a.name))})));
+        return NextResponse.json({ok:true,categories},{headers:{"Cache-Control":"private, no-store"}});
+      }
       if (params.get("view") === "sku-audit") {
         const skus=(params.get("skus")??"").split(",").map(s=>s.trim()).filter(Boolean);
         if(skus.length<1||skus.length>5||skus.some(s=>!/^\d{1,5}-\d{1,8}$/.test(s)))return NextResponse.json({ok:false,error:"Eine bis fünf gültige SKUs angeben."},{status:400});
