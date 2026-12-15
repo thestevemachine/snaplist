@@ -43,3 +43,10 @@ it('classifies database timeouts as retryable instead of terminal listing failur
  m.rpc.mockResolvedValue({error:{code:'57014'}});
  await expect(repository('account').lock('SIMULATION','100000000001','job')).rejects.toBeInstanceOf(TemporaryError);
 });
+
+it('retries lost storage connections without changing the saved creation identity',async()=>{
+ const job=preview('account','SIMULATION',[sampleListing('100000000001')],0);
+ m.rpc.mockResolvedValueOnce({error:{code:'',message:'TypeError: fetch failed'}}).mockResolvedValueOnce({error:null});
+ await repository('account').save(job);expect(m.rpc).toHaveBeenCalledTimes(2);
+ expect(m.rpc.mock.calls.every(([,args])=>args.p_document===job)).toBe(true);
+});

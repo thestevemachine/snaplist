@@ -4,10 +4,14 @@ import type { Job, Listing } from "./domain";
 import { TemporaryError, type Repository } from "./engine";
 export const bucket = "snaplist-relister";
 export const enabled = () => process.env.RELISTER_ENABLED === "true";
+function temporaryStorageError(error: { code?: string; message?: string }) {
+  return ["57014", "55P03", "40001", "40P01"].includes(error.code ?? "") ||
+    (!error.code && /fetch failed|failed to fetch|network|ECONNRESET|ETIMEDOUT|socket|connection (?:closed|reset)|upstream.*(?:timeout|unavailable)/i.test(error.message ?? ""));
+}
 function check(error: unknown) {
   if (error) {
     const e = error as { code?: string; message?: string };
-    if (["57014","55P03","40001","40P01"].includes(e.code??""))
+    if (temporaryStorageError(e))
       throw new TemporaryError("Vorübergehender Datenbankfehler; automatische Wiederholung.");
     const reason =
       e.code === "P0001" && e.message?.startsWith("immutable")
@@ -198,7 +202,7 @@ export function repository(account: string, leaseOwner?: string): Repository {
         if(!error)return;
         // These PostgreSQL errors abort the transaction. Retrying the identical
         // checkpoint cannot repeat an eBay action or change the creation UUID.
-        if (!["57014","55P03","40001","40P01"].includes(error.code??"")) check(error);
+        if (!temporaryStorageError(error)) check(error);
         if(attempt===2)throw new TemporaryError("Fortschritt konnte vorübergehend nicht gespeichert werden; automatische Wiederholung.");
         await new Promise(resolve=>setTimeout(resolve,200*(attempt+1)));
       }
