@@ -222,3 +222,26 @@ it('skips a pre-publication listing error and completes the next item without pa
  expect(job.rows[0].history.some(h=>h.phase==='end_requested')).toBe(false);
  await advance(job,second,adapter,repo);expect(second.phase).toBe('completed');
 });
+
+it("automatically reconciles a secured ambiguous creation with the same UUID and payload", async () => {
+ const {job,repo}=fixture();const a=new Simulation(job.rows);const row=job.rows[0];
+ row.backup=await a.backup(row,"account");row.outgoing={...row.backup.payload,StartPrice:(row.targetCents/100).toFixed(2)};
+ row.phase="create_requested";row.createAttempted=true;row.recoveryPackage={path:"secured",sha256:"digest",verifiedAt:new Date().toISOString()};
+ job.mode="live";repo.authorized=async()=>true;
+ a.read=async()=>({...row.backup!.listing,active:false});a.compare=async()=>true;
+ const create=vi.fn(async()=>"100000000002");a.create=create;
+ a.reconcile=async(_uuid,context)=>context?.retrySameUuid?context.retrySameUuid():"unknown";
+ await advance(job,row,a,repo);
+ expect(create).toHaveBeenCalledWith(row.outgoing,row.uuid);expect(create).toHaveBeenCalledOnce();
+ expect(row.automaticCreateRetries).toBe(1);expect(row.phase).toBe("completed");expect(job.paused).toBe(false);
+});
+
+it.each(["old", "exhausted"])("does not automatically replay %s creation requests",async(reason)=>{
+ const {job,repo}=fixture();const a=new Simulation(job.rows);const row=job.rows[0];
+ row.backup=await a.backup(row,"account");row.outgoing=row.backup.payload;row.phase="create_requested";row.createAttempted=true;
+ row.recoveryPackage={path:"secured",sha256:"digest",verifiedAt:new Date().toISOString()};job.mode="live";repo.authorized=async()=>true;
+ if(reason==="old")job.createdAt=new Date(Date.now()-25*60*60*1000).toISOString();else row.automaticCreateRetries=2;
+ a.read=async()=>({...row.backup!.listing,active:false});a.create=vi.fn();
+ a.reconcile=async(_uuid,context)=>{expect(context?.retrySameUuid).toBeUndefined();return "unknown";};
+ await advance(job,row,a,repo);expect(a.create).not.toHaveBeenCalled();expect(row.phase).toBe("create_requested");
+});

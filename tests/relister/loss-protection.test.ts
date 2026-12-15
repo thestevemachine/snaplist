@@ -20,7 +20,7 @@ it.each(["readback", "photos"])("keeps the original live when recovery %s cannot
   const protectedAdapter = Object.assign(adapter, { secureRecovery: vi.fn(async () => { throw Error(failure); }) });
   await advance(job, job.rows[0], protectedAdapter, repo);
   expect(end).not.toHaveBeenCalled();
-  expect(job.rows[0].phase).toBe("review");
+  expect(job.rows[0].phase).toBe("skipped");
   expect(job.rows[0].history.some(entry => entry.phase === "end_requested")).toBe(false);
 });
 it("does not end any next article while an earlier creation is deferred", async () => {

@@ -286,16 +286,21 @@ export async function advance(
       const found = row.createAttempted
         ? await adapter.reconcile(row.uuid, {
             sku: row.listing.sku,
-            // eBay documents retrying the identical Add request/UUID after an
-            // ambiguous response. Only explicit recovery may use this path;
-            // preserve the saved payload and UUID; eBay rejects duplicates.
-            ...(row.recoveryRequired && row.outgoing && row.history.some(entry =>
-              entry.note === "Wiederherstellung ausdrücklich angefordert; ursprüngliche Erstellungskennung und Sicherung bleiben erhalten.") ? {
+            // eBay recommends repeating an ambiguous Add with the identical UUID.
+            // Allow two automatic retries for a recent, secured and approved job;
+            // explicit recovery remains available for older interrupted jobs.
+            ...(row.outgoing && row.recoveryPackage && (
+              (job.mode === "live" && Date.parse(job.createdAt) > Date.now() - 24 * 60 * 60 * 1000 &&
+                (row.automaticCreateRetries ?? 0) < 2) ||
+              (row.recoveryRequired && row.history.some(entry =>
+                entry.note === "Wiederherstellung ausdrücklich angefordert; ursprüngliche Erstellungskennung und Sicherung bleiben erhalten."))
+            ) ? {
               retrySameUuid: async () => {
                 if (job.mode === "live" && !(await repo.authorized?.(job, row)))
                   throw Error("Live-Freigabe fehlt oder ist abgelaufen.");
-                const verification = await adapter.verify(row.backup!, row.targetCents, row.outgoing, row.uuid);
+                const verification = await adapter.verify(row.backup!, row.targetCents, row.outgoing);
                 if (verification.feeCents !== 0) throw Error("Geänderte Gebühren: neue Freigabe erforderlich.");
+                row.automaticCreateRetries = (row.automaticCreateRetries ?? 0) + 1;
                 row.history.push({ at: new Date().toISOString(), phase: row.phase,
                   note: "Identische eBay-Erstellungskennung zur gesicherten Wiederholung verwendet; eBay verhindert eine doppelte Erstellung." });
                 await repo.save(job);

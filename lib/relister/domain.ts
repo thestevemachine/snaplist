@@ -139,6 +139,7 @@ export type Row = {
   feeCents?: number;
   verifiedAt?: number;
   createAttempted?: boolean;
+  automaticCreateRetries?: number;
   newId?: string;
   error?: string;
   attempts: number;
