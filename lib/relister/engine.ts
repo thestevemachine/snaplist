@@ -406,7 +406,7 @@ export async function advance(
         await repo.pause?.(job);
       }
       const endedConfirmed = row.history.some(entry => ["ended", "create_requested"].includes(entry.phase));
-      transition(row, "review", needsRecovery ? "Sicherheitsstopp: Wiederherstellung nötig; keine weiteren Originale beenden" : "Manuelle Prüfung erforderlich");
+      transition(row, needsRecovery ? "review" : "skipped", needsRecovery ? "Sicherheitsstopp: Wiederherstellung nötig; keine weiteren Originale beenden" : "Einzelangebot wegen Fehler übersprungen; übriger Auftrag wird fortgesetzt. Original bleibt erhalten.");
       row.error =
         (needsRecovery ? (endedConfirmed ? "Originalangebot beendet · Wiederherstellung muss geprüft werden. " : "Originalstatus unklar · Wiederherstellung muss geprüft werden. ") : "") +
         (error instanceof Error ? error.message : "Verarbeitung fehlgeschlagen.");

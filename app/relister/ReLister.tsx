@@ -394,7 +394,7 @@ export default function ReLister() {
           <progress aria-label="100 älteste deutsche Angebote werden geladen" style={{width:"100%",display:"block"}} />
         </p>}
         <p className="relister-safety-note">
-          Der Katalog lädt die 100 ältesten aktiven deutschen Angebote ausschließlich auf deinen Klick, ältestes zuerst. Vor jedem Eingriff prüft
+          Einzelne fehlerhafte Angebote werden automatisch übersprungen; der Rest läuft weiter. Bei unklarer Beendigung oder Neuerstellung greift der Sicherheitsstopp. Der Katalog lädt die 100 ältesten aktiven deutschen Angebote ausschließlich auf deinen Klick, ältestes zuerst. Vor jedem Eingriff prüft
           Snaplist das ausgewählte Angebot direkt bei eBay. Es übernimmt den
           verfügbaren Restbestand und prüft nach dem Beenden, ob Bestand und
           Verkaufszahl mit der Sicherung übereinstimmen.
@@ -658,7 +658,7 @@ export default function ReLister() {
             j.mode !== "simulation" && j.confirmed && !j.paused
               ? j.rows.filter(
                   (r) =>
-                    r.phase === "review" &&
+                    (r.phase === "review" || (r.phase === "skipped" && Boolean(r.error))) &&
                     !r.newId &&
                     !r.createAttempted &&
                     !r.history.some((h) =>

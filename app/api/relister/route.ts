@@ -293,7 +293,7 @@ async function handle(req: NextRequest) {
       const unsafePhases = new Set(["end_requested", "ended", "create_requested", "created", "completed"]);
       for (const row of rows) {
         if (
-          row.phase !== "review" ||
+          !(row.phase === "review" || (row.phase === "skipped" && Boolean(row.error))) ||
           row.newId ||
           row.createAttempted ||
           row.history.some((entry) => unsafePhases.has(entry.phase))

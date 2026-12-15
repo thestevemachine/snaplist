@@ -106,7 +106,7 @@ describe("durable re-list simulation", () => {
       priceCents: 5000,
     });
     await advance(job, job.rows[0], adapter, repo);
-    expect(job.rows[0].phase).toBe("review");
+    expect(job.rows[0].phase).toBe("skipped");
     expect(job.rows[0].backup).toBeUndefined();
   });
   it("does not end when paused or locked by another job", async () => {
@@ -147,7 +147,7 @@ describe("durable re-list simulation", () => {
     };
     job.rows[0].attempts = 5;
     await advance(job, job.rows[0], a, repo);
-    expect(job.rows[0].phase).toBe("review");
+    expect(job.rows[0].phase).toBe("skipped");
   });
   it("blocks live calls even if a client forges mode", async () => {
     const { job, repo } = fixture();
@@ -155,7 +155,7 @@ describe("durable re-list simulation", () => {
     const adapter = new Simulation(job.rows);
     const end = vi.spyOn(adapter, "end"), create = vi.spyOn(adapter, "create");
     await advance(job, job.rows[0], adapter, repo);
-    expect(job.rows[0].phase).toBe("review");
+    expect(job.rows[0].phase).toBe("skipped");
     expect(job.rows[0].error).toContain("Live-Freigabe fehlt");
     expect(end).not.toHaveBeenCalled();
     expect(create).not.toHaveBeenCalled();
@@ -168,7 +168,7 @@ describe("durable re-list simulation", () => {
       images: [],
     });
     await advance(f.job, f.job.rows[0], a, f.repo);
-    expect(f.job.rows[0].phase).toBe("review");
+    expect(f.job.rows[0].phase).toBe("skipped");
     const g = fixture(),
       b = new Simulation(g.job.rows),
       read = b.read.bind(b);
@@ -210,4 +210,15 @@ it("does not skip other mismatches when accepting the existing price", async () 
   await advance(job, row, adapter, repo);
   expect(row.phase).toBe("review"); expect(row.recoveryRequired).toBe(true);
   expect(row.acceptedPriceCents).toBeUndefined();
+});
+
+it('skips a pre-publication listing error and completes the next item without pausing',async()=>{
+ const {job,repo}=fixture();const second=preview('account','SIMULATION',[sampleListing('100000000002')],'6').rows[0];job.rows.push(second);
+ const adapter=new Simulation(job.rows);const verify=adapter.verify.bind(adapter);let calls=0;
+ adapter.verify=async(...args)=>{if(++calls===1)throw Error('eBay 21920447: Versandservice nicht geeignet');return verify(...args);};
+ const pause=vi.fn(async()=>{});repo.pause=pause;
+ await advance(job,job.rows[0],adapter,repo);
+ expect(job.rows[0].phase).toBe('skipped');expect(job.rows[0].error).toContain('21920447');expect(job.paused).toBe(false);expect(pause).not.toHaveBeenCalled();
+ expect(job.rows[0].history.some(h=>h.phase==='end_requested')).toBe(false);
+ await advance(job,second,adapter,repo);expect(second.phase).toBe('completed');
 });
