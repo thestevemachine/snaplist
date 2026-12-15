@@ -37,3 +37,7 @@ it("selects only available rows and never more than 100", () => {
   expect(selectCatalogRows(items.slice(0, 7), 25)).toHaveLength(7);
   expect(selectCatalogRows(items, 200)).toHaveLength(100);
 });
+
+it('never displays foreign, unverified or ended listings from cached data',()=>{
+ expect(catalogWindow([{...items[0],site:'UK'},{...items[1],site:'unknown'},{...items[2],active:false},items[3]]).map(i=>i.id)).toEqual(['3']);
+});

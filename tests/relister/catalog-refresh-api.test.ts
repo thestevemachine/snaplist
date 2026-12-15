@@ -14,7 +14,7 @@ beforeEach(()=>{vi.clearAllMocks();m.latest100.mockResolvedValue([{id:"item"}]);
 it("loads and saves the selection list immediately without waking or advancing any old jobs",async()=>{
  const response=await post({action:"sync"});expect(await response.json()).toMatchObject({ok:true,count:1});
  expect(m.save).toHaveBeenCalledWith("owner-account","ayeayeberlin",[{id:"item"}]);
- expect(m.upsert).toHaveBeenCalledWith(expect.objectContaining({pending:false,account_id:"owner-account",document:expect.objectContaining({selectionVersion:"newest-active-100-v1",cursor:1})}));
+ expect(m.upsert).toHaveBeenCalledWith(expect.objectContaining({pending:false,account_id:"owner-account",document:expect.objectContaining({selectionVersion:"newest-germany-active-100-v2",cursor:1})}));
  expect(m.wake).not.toHaveBeenCalled();expect(m.process).not.toHaveBeenCalled();expect(m.getJob).not.toHaveBeenCalled();
 });
 it("does not wake jobs if loading fails",async()=>{

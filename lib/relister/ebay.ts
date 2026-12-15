@@ -38,6 +38,7 @@ export async function reader() {
     },
     async latest100(eligible: (items: Listing[]) => Promise<Listing[]> = async items => items): Promise<Listing[]> {
       const found = new Map<string, Listing>();
+      const checked = new Set<string>();
       for (let page = 1; page <= 20; page++) {
         const r = await call("GetMyeBaySelling",
           `<ActiveList><Include>true</Include><Sort>StartTimeDescending</Sort><Pagination><EntriesPerPage>${CATALOG_LIMIT}</EntriesPerPage><PageNumber>${page}</PageNumber></Pagination></ActiveList>`);
@@ -50,7 +51,25 @@ export async function reader() {
           .filter(raw => !raw.SellingStatus?.ListingStatus || raw.SellingStatus.ListingStatus === "Active")
           .map(raw => ({ ...normalize(raw, seller), catalogOnly: true }))
           .filter(item => Number.isFinite(Date.parse(item.started)));
-        for (const item of await eligible(candidates)) found.set(item.id, item);
+        // GetMyeBaySelling does not reliably return the original listing Site.
+        // Verify origin explicitly; EUR, title language and request SiteID are not evidence.
+        const unchecked = (await eligible(candidates)).filter(item => !checked.has(item.id));
+        for (let offset=0; offset<unchecked.length; offset+=12) {
+          const verified = await Promise.all(unchecked.slice(offset,offset+12).map(async item => {
+            checked.add(item.id);
+            if (!/^\d{6,20}$/.test(item.id)) return null;
+            const response = await call("GetItem", `<ItemID>${xml(item.id)}</ItemID>` +
+              ["Item.ItemID","Item.Site","Item.Seller.UserID","Item.SellingStatus.ListingStatus"]
+                .map(field => `<OutputSelector>${field}</OutputSelector>`).join(""));
+            const raw=response.Item;
+            if (String(raw?.ItemID??"")!==item.id || raw?.Site!=="Germany" ||
+                String(raw?.Seller?.UserID??"").trim().toLowerCase()!==seller.trim().toLowerCase() ||
+                raw?.SellingStatus?.ListingStatus!=="Active") return null;
+            return {...item,site:"Germany",seller,active:true};
+          }));
+          for (const item of verified) if(item) found.set(item.id,item);
+          if (found.size>=CATALOG_LIMIT) return catalogWindow([...found.values()]);
+        }
         if (found.size >= CATALOG_LIMIT || page >= pages) return catalogWindow([...found.values()]);
       }
       throw Error("Zu viele veraltete eBay-Einträge; vollständige Auswahl konnte nicht geladen werden. Bisherige Liste bleibt erhalten.");

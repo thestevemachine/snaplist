@@ -129,31 +129,47 @@ it.each([
 ])("rejects unsafe legacy-image variants %s", (url) =>
   expect(() => checkedImageUrl(url)).toThrow(),
 );
-it("loads only the latest 100 summaries without starting full checks or relisting", async () => {
-  mock.call.mockClear();
-  mock.call.mockImplementation(async (_t:string, call:string,body:string) => call === "GetUser"
-    ? { User: { UserID: "seller" } }
-    : { ActiveList: { PaginationResult: { TotalNumberOfPages: "100" }, ItemArray: { Item: Array.from({length:100},(_,i)=>({ItemID:String(100000+i),Title:"Frame",ListingDetails:{StartTime:new Date(2026,0,200-i).toISOString()},PictureDetails:{GalleryURL:"https://i.ebayimg.com/example.jpg"}})) } } });
-  const rows=await (await reader()).latest100();
-  expect(mock.call.mock.calls[1][2]).toContain("<Sort>StartTimeDescending</Sort>");
-  expect(rows).toHaveLength(100);expect(rows[0].catalogOnly).toBe(true);expect(rows[0].thumbnail).toContain("ebayimg.com");
-  expect(mock.call.mock.calls.map(c=>c[1])).toEqual(["GetUser","GetMyeBaySelling"]);
-  expect(mock.call.mock.calls[1][2]).toContain("<EntriesPerPage>100</EntriesPerPage><PageNumber>1</PageNumber>");
+const confirmedItem = (body:string,site="Germany",seller="seller",status="Active") => ({Item:{
+ ItemID:body.match(/<ItemID>(\d+)<\/ItemID>/)?.[1],Site:site,Seller:{UserID:seller},SellingStatus:{ListingStatus:status},
+}});
+it("verifies marketplace origin before selecting the latest 100, without full checks or relisting", async () => {
+ mock.call.mockClear();
+ mock.call.mockImplementation(async (_t:string,name:string,body:string)=> name==="GetUser" ? {User:{UserID:"seller"}}
+ : name==="GetItem" ? confirmedItem(body)
+ : {ActiveList:{PaginationResult:{TotalNumberOfPages:100},ItemArray:{Item:Array.from({length:100},(_,i)=>({ItemID:String(100000+i),Title:"Frame",ListingDetails:{StartTime:new Date(2026,0,200-i).toISOString()}}))}}});
+ const rows=await(await reader()).latest100();
+ expect(rows).toHaveLength(100);expect(rows[0]).toMatchObject({site:"Germany",active:true,catalogOnly:true});
+ expect(mock.call.mock.calls[1][2]).toContain("<Sort>StartTimeDescending</Sort>");
+ expect(mock.call.mock.calls[1][2]).toContain("<EntriesPerPage>100</EntriesPerPage>");
+ expect(mock.call.mock.calls.filter(c=>c[1]==="GetItem")).toHaveLength(100);
+ expect(mock.call.mock.calls.filter(c=>c[1]==="GetItem").every(c=>c[2].includes("<OutputSelector>Item.Site</OutputSelector>")&&!c[2].includes("ReturnAll"))).toBe(true);
+ expect(new Set(mock.call.mock.calls.map(c=>c[1]))).toEqual(new Set(["GetUser","GetMyeBaySelling","GetItem"]));
 });
-it("backfills the newest 100 after excluding a confirmed predecessor without checking item details", async () => {
-  mock.call.mockClear();
-  mock.call.mockImplementation(async (_t:string, name:string,body:string) => name === "GetUser"
-    ? { User: { UserID: "seller" } }
-    : { ActiveList: { PaginationResult: { TotalNumberOfPages: 2 }, ItemArray: { Item: Array.from({length:100},(_,i)=>({
-      ItemID:String(100000+i+(body.includes('<PageNumber>2</PageNumber>')?100:0)), Title:'Frame',ListingDetails:{StartTime:new Date(2026,0,200-i-(body.includes('<PageNumber>2</PageNumber>')?100:0)).toISOString()},
-    })) } } });
-  const rows = await (await reader()).latest100(async items=>items.filter(item=>item.id!=="100000"));
-  expect(rows).toHaveLength(100);
-  expect(rows.map(row=>row.id)).not.toContain('100000');
-  expect(rows[0].id).toBe('100001'); expect(rows[99].id).toBe('100100');
-  expect(mock.call.mock.calls.map(c=>c[1])).toEqual(['GetUser','GetMyeBaySelling','GetMyeBaySelling']);
+it("backfills after foreign, unknown, ended, wrong-seller and predecessor listings",async()=>{
+ mock.call.mockClear();
+ mock.call.mockImplementation(async(_t:string,name:string,body:string)=>{
+  if(name==="GetUser")return {User:{UserID:"seller"}};
+  if(name==="GetItem"){
+   const id=body.match(/<ItemID>(\d+)<\/ItemID>/)?.[1];
+   if(id==="100001")return confirmedItem(body,"UK");
+   if(id==="100002")return confirmedItem(body,"unknown");
+   if(id==="100003")return confirmedItem(body,"Germany","other");
+   if(id==="100004")return confirmedItem(body,"Germany","seller","Completed");
+   return confirmedItem(body);
+  }
+  const page=body.includes("<PageNumber>2</PageNumber>")?1:0;
+  return {ActiveList:{PaginationResult:{TotalNumberOfPages:2},ItemArray:{Item:Array.from({length:100},(_,i)=>({ItemID:String(100000+page*100+i),Title:"Frame",Currency:"EUR",ListingDetails:{StartTime:new Date(2026,0,200-page*100-i).toISOString()}}))}}};
+ });
+ const rows=await(await reader()).latest100(async items=>items.filter(item=>item.id!=="100000"));
+ expect(rows).toHaveLength(100);expect(rows[0].id).toBe("100005");expect(rows[99].id).toBe("100104");
+ expect(rows.every(item=>item.site==="Germany"&&item.active)).toBe(true);
+ expect(mock.call.mock.calls.filter(c=>c[1]==="GetMyeBaySelling")).toHaveLength(2);
 });
-it("never saves a partial replacement selection when eligibility cannot be checked", async () => {
-  mock.call.mockClear();
-  await expect((await reader()).latest100(async ()=>{throw Error('history unavailable');})).rejects.toThrow('history unavailable');
+it("fails closed if marketplace verification fails",async()=>{
+ mock.call.mockImplementation(async(_t:string,name:string)=>{
+  if(name==="GetUser")return {User:{UserID:"seller"}};
+  if(name==="GetItem")throw Error("origin unavailable");
+  return {ActiveList:{PaginationResult:{TotalNumberOfPages:1},ItemArray:{Item:{ItemID:"100000",ListingDetails:{StartTime:"2026-12-15T00:00:00Z"}}}}};
+ });
+ await expect((await reader()).latest100()).rejects.toThrow("origin unavailable");
 });

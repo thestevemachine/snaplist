@@ -1,11 +1,11 @@
 import { filtered, type Listing } from "./domain";
 export const CATALOG_LIMIT = 100;
 export const SELECTION_COUNTS = [25, 50, 75, 100] as const;
-export const CATALOG_SELECTION_VERSION = "newest-active-100-v1";
+export const CATALOG_SELECTION_VERSION = "newest-germany-active-100-v2";
 export function catalogWindow(items: Listing[]): Listing[] {
   const unique = [...new Map(items.map((item) => [item.id, item])).values()];
   return filtered(
-    unique.filter((item) => Number.isFinite(Date.parse(item.started))),
+    unique.filter((item) => item.site === "Germany" && item.active && Number.isFinite(Date.parse(item.started))),
     "",
     "newest",
   ).slice(0, CATALOG_LIMIT);

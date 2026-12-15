@@ -381,20 +381,20 @@ export default function ReLister() {
             disabled={busy || syncing}
             onClick={() => action("sync")}
           >
-            Die letzten 100 Angebote aktualisieren
+            Die letzten 100 deutschen Angebote aktualisieren
           </button>
           <button disabled={busy || syncing} onClick={() => action("demo")}>
             Generalprobe: Testdaten laden
           </button>
         </div>
         <p>
-          {syncing ? "Die 100 zuletzt eingestellten Angebote werden direkt von eBay geladen …" : (sync?.document.error ?? "")}
+          {syncing ? "Die 100 zuletzt eingestellten deutschen Angebote werden direkt von eBay geladen …" : (sync?.document.error ?? "")}
         </p>
         {syncing && <p role="status"><ProgressRing /> Liste wird geladen. Es werden keine Angebote beendet oder neu eingestellt.
-          <progress aria-label="100 zuletzt eingestellte Angebote werden geladen" style={{width:"100%",display:"block"}} />
+          <progress aria-label="100 deutsche Angebote werden geladen" style={{width:"100%",display:"block"}} />
         </p>}
         <p className="relister-safety-note">
-          Der Katalog lädt die 100 zuletzt eingestellten aktiven Angebote ausschließlich auf deinen Klick, neueste zuerst. Vor jedem Eingriff prüft
+          Der Katalog lädt die 100 zuletzt eingestellten aktiven deutschen Angebote ausschließlich auf deinen Klick, neueste zuerst. Vor jedem Eingriff prüft
           Snaplist das ausgewählte Angebot direkt bei eBay. Es übernimmt den
           verfügbaren Restbestand und prüft nach dem Beenden, ob Bestand und
           Verkaufszahl mit der Sicherung übereinstimmen.
@@ -414,7 +414,7 @@ export default function ReLister() {
         <p className="relister-view-summary">
           {syncing
             ? `Es bleiben die zuletzt gespeicherten Angebote sichtbar (${rows.length} passend). Der Live-Abgleich ersetzt sie nach Abschluss.`
-            : !catalogReady ? "Bitte die letzten 100 Angebote aktualisieren, um die neue Auswahl zu laden." : `Auswahl: die 100 zuletzt eingestellten aktiven Angebote (${rows.length} passend), neueste zuerst.`}
+            : !catalogReady ? "Bitte die letzten 100 deutschen Angebote aktualisieren, um die neue Auswahl zu laden." : `Auswahl: die 100 zuletzt eingestellten aktiven deutschen Angebote (${rows.length} passend), neueste zuerst.`}
         </p>
         <div className="relister-selection-actions">
           {SELECTION_COUNTS.map((n) => (
