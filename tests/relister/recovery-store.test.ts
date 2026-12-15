@@ -8,7 +8,7 @@ vi.mock("../../lib/accounts/server", () => ({accountDb: () => ({rpc:m.rpc,
 import { jobs, repository } from "../../lib/relister/store";
 import { sampleListing } from "../../lib/relister/simulation";
 import { preview } from "../../lib/relister/jobs";
-beforeEach(() => {vi.clearAllMocks();m.rpc.mockResolvedValue({error:null});m.recent=[];m.recovery=[];});
+beforeEach(() => {vi.clearAllMocks();m.rpc.mockImplementation(async(name)=>name==="relister_job_summaries"?{data:m.recent.map(document=>({document})),error:null}:{error:null});m.recent=[];m.recovery=[];});
 it("persists the crash-recovery marker before End can be sent, even without an error", async () => {
   const job = preview("account","SIMULATION",[sampleListing("100000000001")],0);
   job.mode = "live";

@@ -104,12 +104,11 @@ export async function recoveryJobs(account: string) {
 }
 export async function jobs(account: string) {
   const [recent, recovery] = await Promise.all([
-    accountDb().from("relister_jobs").select("document").eq("account_id", account)
-      .order("created_at", { ascending: false }).limit(20),
+    accountDb().rpc("relister_job_summaries", { p_account: account }),
     recoveryJobs(account),
   ]);
   check(recent.error);
-  return [...new Map([...(recent.data ?? []).map(row => row.document as Job), ...recovery]
+  return [...new Map([...(recent.data ?? []).map((row: { document: unknown }) => row.document as Job), ...recovery]
     .map(job => [job.id, job])).values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 export async function getJob(account: string, id: string) {
