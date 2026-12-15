@@ -129,46 +129,32 @@ it.each([
 ])("rejects unsafe legacy-image variants %s", (url) =>
   expect(() => checkedImageUrl(url)).toThrow(),
 );
-function sellerList(items:any[],pages=1){return {Seller:{UserID:"seller"},PaginationResult:{TotalNumberOfPages:pages},ItemArray:{Item:items}};}
-function listing(i:number,site="Germany",status="Active") { return {ItemID:String(100000+i),Site:site,Title:"Frame",Currency:"EUR",SellingStatus:{ListingStatus:status},ListingDetails:{StartTime:new Date(2026,0,200-i).toISOString()}}; }
-it("loads original marketplace metadata in pages instead of issuing individual GetItem requests",async()=>{
- mock.call.mockClear();
- mock.call.mockImplementation(async(_t:string,name:string)=>name==="GetUser"?{User:{UserID:"seller"}}:sellerList(Array.from({length:110},(_,i)=>listing(i))));
- const rows=await(await reader()).oldest100();
- expect(rows).toHaveLength(100);expect(rows[0]).toMatchObject({site:"Germany",active:true,catalogOnly:true});
- expect(rows[99].id).toBe("100010");
- expect(mock.call.mock.calls.map(c=>c[1])).toEqual(["GetUser","GetSellerList"]);
- expect(mock.call.mock.calls[1][2]).toContain("<OutputSelector>ItemArray.Item.Site</OutputSelector>");
- expect(mock.call.mock.calls[1][2]).toContain("<EntriesPerPage>200</EntriesPerPage>");
+function summary(i:number){return {ItemID:String(100000+i),Title:"Frame",ListingDetails:{StartTime:new Date(2026,0,i+1).toISOString()}};}
+function origin(body:string,site="Germany",seller="seller",status="Active"){return {Item:{ItemID:body.match(/<ItemID>(\d+)<\/ItemID>/)?.[1],Site:site,Seller:{UserID:seller},SellingStatus:{ListingStatus:status}}};}
+it("requests oldest-first summaries and verifies original marketplace before selecting 100",async()=>{
+ mock.call.mockClear();mock.call.mockImplementation(async(_t:string,name:string,body:string)=>name==="GetUser"?{User:{UserID:"seller"}}:name==="GetItem"?origin(body):{ActiveList:{PaginationResult:{TotalNumberOfPages:50},ItemArray:{Item:Array.from({length:100},(_,i)=>summary(i))}}});
+ const rows=await(await reader()).oldest100();expect(rows).toHaveLength(100);expect(rows[0].id).toBe("100000");expect(rows[99].id).toBe("100099");
+ expect(mock.call.mock.calls[1][2]).toContain("<Sort>StartTime</Sort>");expect(mock.call.mock.calls.filter(c=>c[1]==="GetMyeBaySelling")).toHaveLength(1);
+ expect(rows.every(r=>r.site==="Germany"&&r.active)).toBe(true);
+ expect(new Set(mock.call.mock.calls.map(c=>c[1]))).toEqual(new Set(["GetUser","GetMyeBaySelling","GetItem"]));
 });
-it("filters foreign, unknown, ended, wrong-seller and predecessor rows before filling to 100",async()=>{
- mock.call.mockClear();
- mock.call.mockImplementation(async(_t:string,name:string,body:string)=>{
-  if(name==="GetUser")return {User:{UserID:"seller"}};
-  const offset=body.includes("<PageNumber>2</PageNumber>")?100:0;
-  return sellerList(Array.from({length:100},(_,i)=>{
-   const n=i+offset;
-   return {...listing(n,n===1?"UK":n===2?"unknown":"Germany",n===3?"Completed":"Active"),...(n===4?{Seller:{UserID:"other"}}:{})};
-  }),2);
+it("backfills after foreign, unknown, ended, wrong-seller and predecessor rows",async()=>{
+ mock.call.mockClear();mock.call.mockImplementation(async(_t:string,name:string,body:string)=>{
+ if(name==="GetUser")return {User:{UserID:"seller"}};
+ if(name==="GetItem"){
+ const id=body.match(/<ItemID>(\d+)<\/ItemID>/)?.[1];
+ return origin(body,id==="100001"?"UK":id==="100002"?"unknown":"Germany",id==="100003"?"other":"seller",id==="100004"?"Completed":"Active");
+ }
+ const offset=body.includes("<PageNumber>2</PageNumber>")?100:0;
+ return {ActiveList:{PaginationResult:{TotalNumberOfPages:2},ItemArray:{Item:Array.from({length:100},(_,i)=>summary(offset+i))}}};
  });
- const rows=await(await reader()).oldest100(async items=>items.filter(item=>item.id!=="100000"));
- expect(rows).toHaveLength(100);expect(rows[0].id).toBe("100199");expect(rows[99].id).toBe("100100");
- expect(mock.call.mock.calls.map(c=>c[1])).toEqual(["GetUser","GetSellerList","GetSellerList"]);
+ const rows=await(await reader()).oldest100(async items=>items.filter(i=>i.id!=="100000"));expect(rows[0].id).toBe("100005");expect(rows[99].id).toBe("100104");
+ expect(mock.call.mock.calls.filter(c=>c[1]==="GetMyeBaySelling")).toHaveLength(2);
 });
-it("finishes all pages before taking the oldest 100 even if the first page is already full",async()=>{
- mock.call.mockImplementation(async(_t:string,name:string,body:string)=>name==="GetUser"?{User:{UserID:"seller"}}:
- sellerList(Array.from({length:100},(_,i)=>listing(i+(body.includes("<PageNumber>2</PageNumber>")?0:100))),2));
- const rows=await(await reader()).oldest100();expect(rows[0].id).toBe("100199");expect(rows[99].id).toBe("100100");
-});
-it("uses an end-time window so old active listings are not missed",async()=>{
- mock.call.mockClear();
- mock.call.mockImplementation(async(_t:string,name:string)=>name==="GetUser"?{User:{UserID:"seller"}}:sellerList([{...listing(0),ListingDetails:{StartTime:"2010-01-01T00:00:00Z"}},listing(1)]));
- const rows=await(await reader()).oldest100();expect(rows[0].started).toBe("2010-01-01T00:00:00Z");
- expect(mock.call.mock.calls[1][2]).toContain("<EndTimeFrom>");expect(mock.call.mock.calls[1][2]).not.toContain("<StartTimeFrom>");
-});
-it("fails closed if a page or seller cannot be verified",async()=>{
- mock.call.mockImplementation(async(_t:string,name:string)=>name==="GetUser"?{User:{UserID:"seller"}}:{...sellerList([]),Seller:{UserID:"other"}});
- await expect((await reader()).oldest100()).rejects.toThrow("Verkäufer");
- mock.call.mockImplementation(async(_t:string,name:string)=>name==="GetUser"?{User:{UserID:"seller"}}:{});
- await expect((await reader()).oldest100()).rejects.toThrow("Unvollständige");
+it("keeps unverified marketplace failures out of the catalog",async()=>{
+ mock.call.mockImplementation(async(_t:string,name:string)=>{
+ if(name==="GetUser")return {User:{UserID:"seller"}};
+ if(name==="GetItem")throw Error("origin unavailable");
+ return {ActiveList:{PaginationResult:{TotalNumberOfPages:1},ItemArray:{Item:summary(0)}}};
+ });await expect((await reader()).oldest100()).rejects.toThrow("origin unavailable");
 });
