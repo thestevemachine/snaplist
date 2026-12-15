@@ -172,7 +172,7 @@ async function handle(req: NextRequest) {
       return NextResponse.json({ ok: true });
     }
     if (body.action === "sync") {
-      const count = await withDeadline(45_000, async () => {
+      const count = await withDeadline(150_000, async () => {
       const ebay = await reader();
       const listings = await ebay.latest100(items => unreplacedListings(account.id, ebay.seller, items));
       await saveCatalog(account.id, ebay.seller, listings);

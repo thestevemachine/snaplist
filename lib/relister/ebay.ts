@@ -15,7 +15,7 @@ export async function reader() {
   const token = await sellerAccessToken(undefined);
   if (!token) throw Error("eBay-Anmeldung erforderlich.");
   const call = async (
-    name: "GetItem" | "GetUser" | "GetMyeBaySelling" | "GetBestOffers",
+    name: "GetItem" | "GetUser" | "GetMyeBaySelling" | "GetBestOffers" | "GetSellerList",
     body: string,
   ) => {
     const r = await tradingCall(token, name, body);
@@ -38,41 +38,40 @@ export async function reader() {
     },
     async latest100(eligible: (items: Listing[]) => Promise<Listing[]> = async items => items): Promise<Listing[]> {
       const found = new Map<string, Listing>();
-      const checked = new Set<string>();
-      for (let page = 1; page <= 20; page++) {
-        const r = await call("GetMyeBaySelling",
-          `<ActiveList><Include>true</Include><Sort>StartTimeDescending</Sort><Pagination><EntriesPerPage>${CATALOG_LIMIT}</EntriesPerPage><PageNumber>${page}</PageNumber></Pagination></ActiveList>`);
-        const pages = Number(r.ActiveList?.PaginationResult?.TotalNumberOfPages);
-        if (!Number.isSafeInteger(pages) || pages < 0 || pages > 1000)
-          throw Error("Unvollständige Angebotsliste.");
-        // eBay can return stale summaries of already replaced listings. Filter
-        // confirmed predecessors before taking 100, then backfill from next page.
-        const candidates = list<Data>(r.ActiveList?.ItemArray?.Item)
-          .filter(raw => !raw.SellingStatus?.ListingStatus || raw.SellingStatus.ListingStatus === "Active")
-          .map(raw => ({ ...normalize(raw, seller), catalogOnly: true }))
-          .filter(item => Number.isFinite(Date.parse(item.started)));
-        // GetMyeBaySelling does not reliably return the original listing Site.
-        // Verify origin explicitly; EUR, title language and request SiteID are not evidence.
-        const unchecked = (await eligible(candidates)).filter(item => !checked.has(item.id));
-        for (let offset=0; offset<unchecked.length; offset+=12) {
-          const verified = await Promise.all(unchecked.slice(offset,offset+12).map(async item => {
-            checked.add(item.id);
-            if (!/^\d{6,20}$/.test(item.id)) return null;
-            const response = await call("GetItem", `<ItemID>${xml(item.id)}</ItemID>` +
-              ["Item.ItemID","Item.Site","Item.Seller.UserID","Item.SellingStatus.ListingStatus"]
-                .map(field => `<OutputSelector>${field}</OutputSelector>`).join(""));
-            const raw=response.Item;
-            if (String(raw?.ItemID??"")!==item.id || raw?.Site!=="Germany" ||
-                String(raw?.Seller?.UserID??"").trim().toLowerCase()!==seller.trim().toLowerCase() ||
-                raw?.SellingStatus?.ListingStatus!=="Active") return null;
-            return {...item,site:"Germany",seller,active:true};
-          }));
-          for (const item of verified) if(item) found.set(item.id,item);
-          if (found.size>=CATALOG_LIMIT) return catalogWindow([...found.values()]);
+      // Seller-list pages include the original Site, unlike MyeBay summaries.
+      // Search recent creation windows first, then move backwards only as needed.
+      let to=Date.now();
+      const fields=["Seller.UserID","PaginationResult","HasMoreItems",
+        ...["ItemID","Site","Seller.UserID","Title","SKU","ListingDetails.StartTime",
+          "SellingStatus.ListingStatus","SellingStatus.CurrentPrice","SellingStatus.QuantitySold",
+          "Currency","Quantity","ListingType","PictureDetails.GalleryURL","PictureDetails.PictureURL"]
+          .map(field=>`ItemArray.Item.${field}`)];
+      for(let window=0,requests=0;window<32;window++) {
+        const days=window===0?1:window===1?7:119;
+        const from=to-days*86_400_000;
+        for(let page=1; ;page++) {
+          if(++requests>100) throw Error("Zu viele Angebotsseiten; Auswahl konnte nicht vollständig geprüft werden.");
+          const response=await call("GetSellerList",
+            `<StartTimeFrom>${new Date(from).toISOString()}</StartTimeFrom><StartTimeTo>${new Date(to).toISOString()}</StartTimeTo>`+
+            `<DetailLevel>ReturnAll</DetailLevel><Pagination><EntriesPerPage>200</EntriesPerPage><PageNumber>${page}</PageNumber></Pagination>`+
+            fields.map(field=>`<OutputSelector>${field}</OutputSelector>`).join(""));
+          const pages=Number(response.PaginationResult?.TotalNumberOfPages);
+          if(!Number.isSafeInteger(pages)||pages<0||pages>1000) throw Error("Unvollständige Angebotsliste.");
+          if(response.Seller?.UserID && String(response.Seller.UserID).trim().toLowerCase()!==seller.trim().toLowerCase())
+            throw Error("Verkäufer stimmt nicht überein.");
+          const candidates=list<Data>(response.ItemArray?.Item)
+            .filter(raw=>raw.Site==="Germany" && raw.SellingStatus?.ListingStatus==="Active" &&
+              (!raw.Seller?.UserID || String(raw.Seller.UserID).trim().toLowerCase()===seller.trim().toLowerCase()))
+            .map(raw=>({...normalize(raw,seller),catalogOnly:true}))
+            .filter(item=>Number.isFinite(Date.parse(item.started)));
+          for(const item of await eligible(candidates)) found.set(item.id,item);
+          // Finish this entire date window before choosing its newest 100.
+          if(page>=pages) break;
         }
-        if (found.size >= CATALOG_LIMIT || page >= pages) return catalogWindow([...found.values()]);
+        if(found.size>=CATALOG_LIMIT) return catalogWindow([...found.values()]);
+        to=from;
       }
-      throw Error("Zu viele veraltete eBay-Einträge; vollständige Auswahl konnte nicht geladen werden. Bisherige Liste bleibt erhalten.");
+      throw Error("Nicht genügend aktuelle deutsche Angebote gefunden; bisherige Liste bleibt erhalten.");
     },
     async oldest(): Promise<string> {
       let page = 1,
