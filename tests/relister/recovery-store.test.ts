@@ -37,3 +37,9 @@ it('does not retry immutable snapshot violations',async()=>{
  m.rpc.mockResolvedValue({error:{code:'P0001',message:'immutable price snapshot'}});
  await expect(repository('account').save(job)).rejects.toThrow('immutable');expect(m.rpc).toHaveBeenCalledTimes(1);
 });
+
+it('classifies database timeouts as retryable instead of terminal listing failures',async()=>{
+ const {TemporaryError}=await import('../../lib/relister/engine');
+ m.rpc.mockResolvedValue({error:{code:'57014'}});
+ await expect(repository('account').lock('SIMULATION','100000000001','job')).rejects.toBeInstanceOf(TemporaryError);
+});

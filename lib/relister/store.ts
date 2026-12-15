@@ -7,6 +7,8 @@ export const enabled = () => process.env.RELISTER_ENABLED === "true";
 function check(error: unknown) {
   if (error) {
     const e = error as { code?: string; message?: string };
+    if (["57014","55P03","40001","40P01"].includes(e.code??""))
+      throw new TemporaryError("Vorübergehender Datenbankfehler; automatische Wiederholung.");
     const reason =
       e.code === "P0001" && e.message?.startsWith("immutable")
         ? e.message
