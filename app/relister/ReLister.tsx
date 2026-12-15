@@ -576,6 +576,7 @@ export default function ReLister() {
             <ul>
               {currentJob.rows.map((row) => (
                 <li key={row.id}>
+                  <strong>SKU {row.listing.sku || "—"}</strong> · {" "}
                   {row.listing.title} · {row.newId && row.phase === "review" && !requiresRecovery(row)
                     ? "Abgeschlossen · neu eingestellt"
                     : row.phase === "review" ? reviewLabel(row)
