@@ -25,3 +25,15 @@ it("keeps recovery jobs outside the recent history window and deduplicates curre
   m.recent=[current] as any; m.recovery=[old,current] as any;
   expect((await jobs("account")).map(job=>job.id)).toEqual([current.id,"old"]);
 });
+
+it('retries aborted checkpoint transactions with the same job and UUID',async()=>{
+ const job=preview('account','SIMULATION',[sampleListing('100000000001')],0);
+ m.rpc.mockResolvedValueOnce({error:{code:'57014'}}).mockResolvedValueOnce({error:{code:'55P03'}}).mockResolvedValueOnce({error:null});
+ await repository('account').save(job);expect(m.rpc).toHaveBeenCalledTimes(3);
+ expect(m.rpc.mock.calls.every(([,args])=>args.p_document===job&&args.p_document.rows[0].uuid===job.rows[0].uuid)).toBe(true);
+});
+it('does not retry immutable snapshot violations',async()=>{
+ const job=preview('account','SIMULATION',[sampleListing('100000000001')],0);
+ m.rpc.mockResolvedValue({error:{code:'P0001',message:'immutable price snapshot'}});
+ await expect(repository('account').save(job)).rejects.toThrow('immutable');expect(m.rpc).toHaveBeenCalledTimes(1);
+});
