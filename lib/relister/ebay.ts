@@ -36,42 +36,43 @@ export async function reader() {
         )
       ).Item as Data;
     },
-    async latest100(eligible: (items: Listing[]) => Promise<Listing[]> = async items => items): Promise<Listing[]> {
+    async oldest100(eligible: (items: Listing[]) => Promise<Listing[]> = async items => items): Promise<Listing[]> {
       const found = new Map<string, Listing>();
-      // Seller-list pages include the original Site, unlike MyeBay summaries.
-      // Search recent creation windows first, then move backwards only as needed.
-      let to=Date.now();
-      const fields=["Seller.UserID","PaginationResult","HasMoreItems",
+      // Scan active listing summaries, including their original marketplace.
+      // GTC listings renew monthly; the end-time window includes old active listings.
+      const from=Date.now(),to=from+119*86_400_000;
+      const fields=["Seller.UserID","PaginationResult",
         ...["ItemID","Site","Seller.UserID","Title","SKU","ListingDetails.StartTime",
           "SellingStatus.ListingStatus","SellingStatus.CurrentPrice","SellingStatus.QuantitySold",
           "Currency","Quantity","ListingType","PictureDetails.GalleryURL","PictureDetails.PictureURL"]
           .map(field=>`ItemArray.Item.${field}`)];
-      for(let window=0,requests=0;window<32;window++) {
-        const days=window===0?1:window===1?7:119;
-        const from=to-days*86_400_000;
-        for(let page=1; ;page++) {
-          if(++requests>100) throw Error("Zu viele Angebotsseiten; Auswahl konnte nicht vollständig geprüft werden.");
-          const response=await call("GetSellerList",
-            `<StartTimeFrom>${new Date(from).toISOString()}</StartTimeFrom><StartTimeTo>${new Date(to).toISOString()}</StartTimeTo>`+
-            `<DetailLevel>ReturnAll</DetailLevel><Pagination><EntriesPerPage>200</EntriesPerPage><PageNumber>${page}</PageNumber></Pagination>`+
-            fields.map(field=>`<OutputSelector>${field}</OutputSelector>`).join(""));
-          const pages=Number(response.PaginationResult?.TotalNumberOfPages);
-          if(!Number.isSafeInteger(pages)||pages<0||pages>1000) throw Error("Unvollständige Angebotsliste.");
-          if(response.Seller?.UserID && String(response.Seller.UserID).trim().toLowerCase()!==seller.trim().toLowerCase())
-            throw Error("Verkäufer stimmt nicht überein.");
-          const candidates=list<Data>(response.ItemArray?.Item)
-            .filter(raw=>raw.Site==="Germany" && raw.SellingStatus?.ListingStatus==="Active" &&
-              (!raw.Seller?.UserID || String(raw.Seller.UserID).trim().toLowerCase()===seller.trim().toLowerCase()))
-            .map(raw=>({...normalize(raw,seller),catalogOnly:true}))
-            .filter(item=>Number.isFinite(Date.parse(item.started)));
-          for(const item of await eligible(candidates)) found.set(item.id,item);
-          // Finish this entire date window before choosing its newest 100.
-          if(page>=pages) break;
+      const loadPage=async(page:number)=>{
+        const response=await call("GetSellerList",
+          `<EndTimeFrom>${new Date(from).toISOString()}</EndTimeFrom><EndTimeTo>${new Date(to).toISOString()}</EndTimeTo>`+
+          `<DetailLevel>ReturnAll</DetailLevel><Pagination><EntriesPerPage>200</EntriesPerPage><PageNumber>${page}</PageNumber></Pagination>`+
+          fields.map(field=>`<OutputSelector>${field}</OutputSelector>`).join(""));
+        const pages=Number(response.PaginationResult?.TotalNumberOfPages);
+        if(!Number.isSafeInteger(pages)||pages<0||pages>1000) throw Error("Unvollständige Angebotsliste.");
+        if(response.Seller?.UserID && String(response.Seller.UserID).trim().toLowerCase()!==seller.trim().toLowerCase())
+          throw Error("Verkäufer stimmt nicht überein.");
+        const candidates=list<Data>(response.ItemArray?.Item)
+          .filter(raw=>raw.Site==="Germany" && raw.SellingStatus?.ListingStatus==="Active" &&
+            (!raw.Seller?.UserID || String(raw.Seller.UserID).trim().toLowerCase()===seller.trim().toLowerCase()))
+          .map(raw=>({...normalize(raw,seller),catalogOnly:true}))
+          .filter(item=>Number.isFinite(Date.parse(item.started)));
+        return {pages,items:await eligible(candidates)};
+      };
+      const first=await loadPage(1);
+      for(const item of first.items) found.set(item.id,item);
+      // End-time order is not creation order: inspect every page before limiting to 100.
+      for(let page=2;page<=first.pages;page+=4) {
+        const batch=await Promise.all(Array.from({length:Math.min(4,first.pages-page+1)},(_,i)=>loadPage(page+i)));
+        for(const result of batch) {
+          if(result.pages!==first.pages) throw Error("Angebotsbestand hat sich geändert. Bitte Liste erneut laden.");
+          for(const item of result.items) found.set(item.id,item);
         }
-        if(found.size>=CATALOG_LIMIT) return catalogWindow([...found.values()]);
-        to=from;
       }
-      throw Error("Nicht genügend aktuelle deutsche Angebote gefunden; bisherige Liste bleibt erhalten.");
+      return catalogWindow([...found.values()]);
     },
     async oldest(): Promise<string> {
       let page = 1,

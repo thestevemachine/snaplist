@@ -134,9 +134,9 @@ function listing(i:number,site="Germany",status="Active") { return {ItemID:Strin
 it("loads original marketplace metadata in pages instead of issuing individual GetItem requests",async()=>{
  mock.call.mockClear();
  mock.call.mockImplementation(async(_t:string,name:string)=>name==="GetUser"?{User:{UserID:"seller"}}:sellerList(Array.from({length:110},(_,i)=>listing(i))));
- const rows=await(await reader()).latest100();
+ const rows=await(await reader()).oldest100();
  expect(rows).toHaveLength(100);expect(rows[0]).toMatchObject({site:"Germany",active:true,catalogOnly:true});
- expect(rows[99].id).toBe("100099");
+ expect(rows[99].id).toBe("100010");
  expect(mock.call.mock.calls.map(c=>c[1])).toEqual(["GetUser","GetSellerList"]);
  expect(mock.call.mock.calls[1][2]).toContain("<OutputSelector>ItemArray.Item.Site</OutputSelector>");
  expect(mock.call.mock.calls[1][2]).toContain("<EntriesPerPage>200</EntriesPerPage>");
@@ -151,24 +151,24 @@ it("filters foreign, unknown, ended, wrong-seller and predecessor rows before fi
    return {...listing(n,n===1?"UK":n===2?"unknown":"Germany",n===3?"Completed":"Active"),...(n===4?{Seller:{UserID:"other"}}:{})};
   }),2);
  });
- const rows=await(await reader()).latest100(async items=>items.filter(item=>item.id!=="100000"));
- expect(rows).toHaveLength(100);expect(rows[0].id).toBe("100005");expect(rows[99].id).toBe("100104");
+ const rows=await(await reader()).oldest100(async items=>items.filter(item=>item.id!=="100000"));
+ expect(rows).toHaveLength(100);expect(rows[0].id).toBe("100199");expect(rows[99].id).toBe("100100");
  expect(mock.call.mock.calls.map(c=>c[1])).toEqual(["GetUser","GetSellerList","GetSellerList"]);
 });
-it("finishes all pages before taking the latest 100 even if the first page is already full",async()=>{
+it("finishes all pages before taking the oldest 100 even if the first page is already full",async()=>{
  mock.call.mockImplementation(async(_t:string,name:string,body:string)=>name==="GetUser"?{User:{UserID:"seller"}}:
  sellerList(Array.from({length:100},(_,i)=>listing(i+(body.includes("<PageNumber>2</PageNumber>")?0:100))),2));
- const rows=await(await reader()).latest100();expect(rows[0].id).toBe("100000");expect(rows[99].id).toBe("100099");
+ const rows=await(await reader()).oldest100();expect(rows[0].id).toBe("100199");expect(rows[99].id).toBe("100100");
 });
-it("moves to older creation windows if recent windows contain only international listings",async()=>{
- let calls=0;
- mock.call.mockImplementation(async(_t:string,name:string)=>name==="GetUser"?{User:{UserID:"seller"}}:
- sellerList(Array.from({length:100},(_,i)=>listing(i,++calls<=100?"UK":"Germany"))));
- const rows=await(await reader()).latest100();expect(rows).toHaveLength(100);expect(rows.every(r=>r.site==="Germany")).toBe(true);
+it("uses an end-time window so old active listings are not missed",async()=>{
+ mock.call.mockClear();
+ mock.call.mockImplementation(async(_t:string,name:string)=>name==="GetUser"?{User:{UserID:"seller"}}:sellerList([{...listing(0),ListingDetails:{StartTime:"2010-01-01T00:00:00Z"}},listing(1)]));
+ const rows=await(await reader()).oldest100();expect(rows[0].started).toBe("2010-01-01T00:00:00Z");
+ expect(mock.call.mock.calls[1][2]).toContain("<EndTimeFrom>");expect(mock.call.mock.calls[1][2]).not.toContain("<StartTimeFrom>");
 });
 it("fails closed if a page or seller cannot be verified",async()=>{
  mock.call.mockImplementation(async(_t:string,name:string)=>name==="GetUser"?{User:{UserID:"seller"}}:{...sellerList([]),Seller:{UserID:"other"}});
- await expect((await reader()).latest100()).rejects.toThrow("Verkäufer");
+ await expect((await reader()).oldest100()).rejects.toThrow("Verkäufer");
  mock.call.mockImplementation(async(_t:string,name:string)=>name==="GetUser"?{User:{UserID:"seller"}}:{});
- await expect((await reader()).latest100()).rejects.toThrow("Unvollständige");
+ await expect((await reader()).oldest100()).rejects.toThrow("Unvollständige");
 });

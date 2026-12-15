@@ -9,11 +9,11 @@ const items = Array.from({ length: 125 }, (_, i) => ({
   ...sampleListing(String(i)),
   started: new Date(2026, 0, i + 1).toISOString(),
 }));
-it("shows the 100 most recently created listings, newest first", () => {
+it("shows the 100 oldest active listings, oldest first", () => {
   const rows = catalogWindow(items);
   expect(rows).toHaveLength(100);
-  expect(rows[0].id).toBe("124");
-  expect(rows[99].id).toBe("25");
+  expect(rows[0].id).toBe("0");
+  expect(rows[99].id).toBe("99");
 });
 it("deduplicates IDs and omits entries with no usable creation date", () => {
   expect(

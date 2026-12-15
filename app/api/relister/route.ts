@@ -174,7 +174,7 @@ async function handle(req: NextRequest) {
     if (body.action === "sync") {
       const count = await withDeadline(150_000, async () => {
       const ebay = await reader();
-      const listings = await ebay.latest100(items => unreplacedListings(account.id, ebay.seller, items));
+      const listings = await ebay.oldest100(items => unreplacedListings(account.id, ebay.seller, items));
       await saveCatalog(account.id, ebay.seller, listings);
       const saved = await accountDb().from("relister_sync").upsert({
         account_id: account.id, seller: ebay.seller, pending: false,

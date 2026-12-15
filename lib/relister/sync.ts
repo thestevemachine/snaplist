@@ -44,7 +44,7 @@ export async function syncStep(account: string) {
       if (state.stage === "pages") {
         const ebay = await reader();
         if (ebay.seller !== record.seller) throw Error("Verkäuferkonto geändert.");
-        state.items = catalogWindow(await ebay.latest100(items =>
+        state.items = catalogWindow(await ebay.oldest100(items =>
           unreplacedListings(account, record.seller, items)));
         state.selectionVersion=CATALOG_SELECTION_VERSION;
         state.page = 1;
@@ -53,12 +53,12 @@ export async function syncStep(account: string) {
       } else if (state.stage === "details") {
         // Narrow any older in-progress sync documents before continuing.
         if (state.items.length > CATALOG_LIMIT) {
-          const newest = catalogWindow(state.items);
-          const cursor = Math.min(state.cursor, newest.length);
-          state.cursor = newest.slice(0, cursor).every(
+          const oldest = catalogWindow(state.items);
+          const cursor = Math.min(state.cursor, oldest.length);
+          state.cursor = oldest.slice(0, cursor).every(
             (item, index) => item.id === state.items[index]?.id,
           ) ? cursor : 0;
-          state.items = newest;
+          state.items = oldest;
         }
         const adapter = await realAdapter(ctx, record.seller);
         const end = Math.min(state.cursor + 10, state.items.length);
