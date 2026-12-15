@@ -1,4 +1,5 @@
 "use client";
+import {CATALOG_SELECTION_VERSION,SELECTION_COUNTS,catalogWindow,selectCatalogRows} from "@/lib/relister/selection";
 import { RECOVERY_BATCH_KEY, readRecoveryBatch, recoveryGroups, queueRecoveryGroups, recoveryBatchItems, type RecoveryBatch } from "@/lib/relister/recovery-batch";
 import { requiresRecovery, unsafePhases } from "@/lib/relister/recovery";
 import { useEffect, useMemo, useState, useRef } from "react";
@@ -78,6 +79,7 @@ function ProgressRing() {
 
 export default function ReLister() {
   const [now, setNow] = useState(Date.now());
+  const [catalogReady,setCatalogReady]=useState(false);
   const [items, setItems] = useState<Listing[]>([]),
     [seller, setSeller] = useState(""),
     [query, setQuery] = useState(""),
@@ -121,7 +123,7 @@ export default function ReLister() {
   const jobFinished = currentJob?.rows.filter(
     (row) => ["completed", "review", "skipped"].includes(row.phase),
   ).length ?? 0;
-  const rows = useMemo(() => filtered(items, query, "oldest"), [items, query]);
+  const rows = useMemo(() => filtered(items, query, "newest"), [items, query]);
   const syncing = syncRequested;
   const recoveryJobs = jobs.filter(job => job.recoveryRequired);
   const recoveryProgress = recoveryBatch ? recoveryBatchItems(recoveryBatch, jobs) : [];
@@ -143,7 +145,9 @@ export default function ReLister() {
     const response = await fetch(`/api/relister${tracking}`, { cache: "no-store" });
     const data = await response.json();
     if (!data.ok) throw Error(data.error);
-    const listings = filtered(data.catalog?.listings ?? [], "", "oldest").slice(0, 25);
+    const ready=data.catalog?.seller==="SIMULATION" || data.sync?.document?.selectionVersion===CATALOG_SELECTION_VERSION;
+    setCatalogReady(ready);
+    const listings = ready ? catalogWindow(data.catalog?.listings ?? []) : [];
     const listingIds = new Set(listings.map((listing) => listing.id));
     setItems(listings);
     setSelection((current) => current.filter((id) => listingIds.has(id)));
@@ -377,20 +381,20 @@ export default function ReLister() {
             disabled={busy || syncing}
             onClick={() => action("sync")}
           >
-            Die 25 ältesten Angebote aktualisieren
+            Die letzten 100 Angebote aktualisieren
           </button>
           <button disabled={busy || syncing} onClick={() => action("demo")}>
             Generalprobe: Testdaten laden
           </button>
         </div>
         <p>
-          {syncing ? "Die 25 ältesten Angebote werden direkt von eBay geladen …" : (sync?.document.error ?? "")}
+          {syncing ? "Die 100 zuletzt eingestellten Angebote werden direkt von eBay geladen …" : (sync?.document.error ?? "")}
         </p>
         {syncing && <p role="status"><ProgressRing /> Liste wird geladen. Es werden keine Angebote beendet oder neu eingestellt.
-          <progress aria-label="25 älteste Angebote werden geladen" style={{width:"100%",display:"block"}} />
+          <progress aria-label="100 zuletzt eingestellte Angebote werden geladen" style={{width:"100%",display:"block"}} />
         </p>}
         <p className="relister-safety-note">
-          Der Katalog lädt die 25 ältesten Angebote ausschließlich auf deinen Klick. Vor jedem Eingriff prüft
+          Der Katalog lädt die 100 zuletzt eingestellten aktiven Angebote ausschließlich auf deinen Klick, neueste zuerst. Vor jedem Eingriff prüft
           Snaplist das ausgewählte Angebot direkt bei eBay. Es übernimmt den
           verfügbaren Restbestand und prüft nach dem Beenden, ob Bestand und
           Verkaufszahl mit der Sicherung übereinstimmen.
@@ -409,16 +413,17 @@ export default function ReLister() {
         </label>
         <p className="relister-view-summary">
           {syncing
-            ? `Es bleiben die zuletzt gespeicherten ältesten Angebote sichtbar (${rows.length} passend). Der Live-Abgleich ersetzt sie nach Abschluss.`
-            : `Auswahl: die 25 ältesten aktiven Angebote (${rows.length} passend).`}
+            ? `Es bleiben die zuletzt gespeicherten Angebote sichtbar (${rows.length} passend). Der Live-Abgleich ersetzt sie nach Abschluss.`
+            : !catalogReady ? "Bitte die letzten 100 Angebote aktualisieren, um die neue Auswahl zu laden." : `Auswahl: die 100 zuletzt eingestellten aktiven Angebote (${rows.length} passend), neueste zuerst.`}
         </p>
         <div className="relister-selection-actions">
-          {[1, 5, 20, 25].map((n) => (
+          {SELECTION_COUNTS.map((n) => (
             <button
               key={n}
-              onClick={() => setSelection(rows.slice(0, n).map((row) => row.id))}
+              disabled={busy || syncing || rows.length===0}
+              onClick={() => setSelection(selectCatalogRows(rows,n))}
             >
-              Erste {n} auswählen
+              {n} auswählen
             </button>
           ))}
           <button onClick={() => setSelection([])}>Auswahl aufheben</button>

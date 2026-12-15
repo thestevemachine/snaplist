@@ -1,3 +1,4 @@
+import {CATALOG_LIMIT,catalogWindow} from "./selection";
 import { tradingCall, assertTradingSuccess, list, xml } from "../ebay/trading";
 import { sellerAccessToken } from "../ebay/session";
 import { type Listing, type Payload } from "./domain";
@@ -35,21 +36,22 @@ export async function reader() {
         )
       ).Item as Data;
     },
-    async first25(eligible: (items: Listing[]) => Promise<Listing[]> = async items => items): Promise<Listing[]> {
+    async latest100(eligible: (items: Listing[]) => Promise<Listing[]> = async items => items): Promise<Listing[]> {
       const found = new Map<string, Listing>();
       for (let page = 1; page <= 20; page++) {
         const r = await call("GetMyeBaySelling",
-          `<ActiveList><Include>true</Include><Sort>StartTime</Sort><Pagination><EntriesPerPage>25</EntriesPerPage><PageNumber>${page}</PageNumber></Pagination></ActiveList>`);
+          `<ActiveList><Include>true</Include><Sort>StartTimeDescending</Sort><Pagination><EntriesPerPage>${CATALOG_LIMIT}</EntriesPerPage><PageNumber>${page}</PageNumber></Pagination></ActiveList>`);
         const pages = Number(r.ActiveList?.PaginationResult?.TotalNumberOfPages);
         if (!Number.isSafeInteger(pages) || pages < 0 || pages > 1000)
           throw Error("Unvollständige Angebotsliste.");
         // eBay can return stale summaries of already replaced listings. Filter
-        // confirmed predecessors before taking 25, then backfill from next page.
+        // confirmed predecessors before taking 100, then backfill from next page.
         const candidates = list<Data>(r.ActiveList?.ItemArray?.Item)
           .filter(raw => !raw.SellingStatus?.ListingStatus || raw.SellingStatus.ListingStatus === "Active")
-          .map(raw => ({ ...normalize(raw, seller), catalogOnly: true }));
+          .map(raw => ({ ...normalize(raw, seller), catalogOnly: true }))
+          .filter(item => Number.isFinite(Date.parse(item.started)));
         for (const item of await eligible(candidates)) found.set(item.id, item);
-        if (found.size >= 25 || page >= pages) return [...found.values()].slice(0, 25);
+        if (found.size >= CATALOG_LIMIT || page >= pages) return catalogWindow([...found.values()]);
       }
       throw Error("Zu viele veraltete eBay-Einträge; vollständige Auswahl konnte nicht geladen werden. Bisherige Liste bleibt erhalten.");
     },

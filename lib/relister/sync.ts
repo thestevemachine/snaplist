@@ -1,3 +1,4 @@
+import {CATALOG_LIMIT,CATALOG_SELECTION_VERSION,catalogWindow} from "./selection";
 import { accountDb } from "../accounts/server";
 import { accountScope } from "../accounts/context";
 import { sellerAccessToken } from "../ebay/session";
@@ -8,22 +9,13 @@ import { reader } from "./ebay";
 import { saveCatalog, unreplacedListings } from "./store";
 import type { Listing } from "./domain";
 export type SyncState = {
+  selectionVersion?:string;
   stage: "pages" | "details" | "done";
   page: number;
   items: Listing[];
   cursor: number;
   error?: string;
 };
-function selectionWindow(items: Listing[]) {
-  return [...items]
-    .filter((item) => Number.isFinite(Date.parse(item.started)))
-    .sort(
-      (a, b) =>
-        Date.parse(a.started) - Date.parse(b.started) ||
-        a.id.localeCompare(b.id),
-    )
-    .slice(0, 25);
-}
 export async function syncStep(account: string) {
   const db = accountDb(),
     current = await db
@@ -46,23 +38,27 @@ export async function syncStep(account: string) {
       assertTradingSuccess(user);
       if (user.User?.UserID !== record.seller)
         throw Error("Verkäuferkonto geändert.");
+      if(state.selectionVersion!==CATALOG_SELECTION_VERSION) {
+        state.stage="pages";state.items=[];state.cursor=0;
+      }
       if (state.stage === "pages") {
         const ebay = await reader();
         if (ebay.seller !== record.seller) throw Error("Verkäuferkonto geändert.");
-        state.items = selectionWindow(await ebay.first25(items =>
+        state.items = catalogWindow(await ebay.latest100(items =>
           unreplacedListings(account, record.seller, items)));
+        state.selectionVersion=CATALOG_SELECTION_VERSION;
         state.page = 1;
         state.cursor = 0;
         state.stage = "details";
       } else if (state.stage === "details") {
         // Narrow any older in-progress sync documents before continuing.
-        if (state.items.length > 25) {
-          const oldest = selectionWindow(state.items);
-          const cursor = Math.min(state.cursor, oldest.length);
-          state.cursor = oldest.slice(0, cursor).every(
+        if (state.items.length > CATALOG_LIMIT) {
+          const newest = catalogWindow(state.items);
+          const cursor = Math.min(state.cursor, newest.length);
+          state.cursor = newest.slice(0, cursor).every(
             (item, index) => item.id === state.items[index]?.id,
           ) ? cursor : 0;
-          state.items = oldest;
+          state.items = newest;
         }
         const adapter = await realAdapter(ctx, record.seller);
         const end = Math.min(state.cursor + 10, state.items.length);

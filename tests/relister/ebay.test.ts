@@ -129,30 +129,31 @@ it.each([
 ])("rejects unsafe legacy-image variants %s", (url) =>
   expect(() => checkedImageUrl(url)).toThrow(),
 );
-it("loads only the first 25 summaries without starting full checks or relisting", async () => {
+it("loads only the latest 100 summaries without starting full checks or relisting", async () => {
   mock.call.mockClear();
   mock.call.mockImplementation(async (_t:string, call:string,body:string) => call === "GetUser"
     ? { User: { UserID: "seller" } }
-    : { ActiveList: { PaginationResult: { TotalNumberOfPages: "100" }, ItemArray: { Item: Array.from({length:25},(_,i)=>({ItemID:String(100000+i),Title:"Frame",PictureDetails:{GalleryURL:"https://i.ebayimg.com/example.jpg"}})) } } });
-  const rows=await (await reader()).first25();
-  expect(rows).toHaveLength(25);expect(rows[0].catalogOnly).toBe(true);expect(rows[0].thumbnail).toContain("ebayimg.com");
+    : { ActiveList: { PaginationResult: { TotalNumberOfPages: "100" }, ItemArray: { Item: Array.from({length:100},(_,i)=>({ItemID:String(100000+i),Title:"Frame",ListingDetails:{StartTime:new Date(2026,0,200-i).toISOString()},PictureDetails:{GalleryURL:"https://i.ebayimg.com/example.jpg"}})) } } });
+  const rows=await (await reader()).latest100();
+  expect(mock.call.mock.calls[1][2]).toContain("<Sort>StartTimeDescending</Sort>");
+  expect(rows).toHaveLength(100);expect(rows[0].catalogOnly).toBe(true);expect(rows[0].thumbnail).toContain("ebayimg.com");
   expect(mock.call.mock.calls.map(c=>c[1])).toEqual(["GetUser","GetMyeBaySelling"]);
-  expect(mock.call.mock.calls[1][2]).toContain("<EntriesPerPage>25</EntriesPerPage><PageNumber>1</PageNumber>");
+  expect(mock.call.mock.calls[1][2]).toContain("<EntriesPerPage>100</EntriesPerPage><PageNumber>1</PageNumber>");
 });
-it("backfills the oldest 25 after excluding a confirmed predecessor without checking item details", async () => {
+it("backfills the newest 100 after excluding a confirmed predecessor without checking item details", async () => {
   mock.call.mockClear();
   mock.call.mockImplementation(async (_t:string, name:string,body:string) => name === "GetUser"
     ? { User: { UserID: "seller" } }
-    : { ActiveList: { PaginationResult: { TotalNumberOfPages: 2 }, ItemArray: { Item: Array.from({length:25},(_,i)=>({
-      ItemID:String(100000+i+(body.includes('<PageNumber>2</PageNumber>')?25:0)), Title:'Frame',
+    : { ActiveList: { PaginationResult: { TotalNumberOfPages: 2 }, ItemArray: { Item: Array.from({length:100},(_,i)=>({
+      ItemID:String(100000+i+(body.includes('<PageNumber>2</PageNumber>')?100:0)), Title:'Frame',ListingDetails:{StartTime:new Date(2026,0,200-i-(body.includes('<PageNumber>2</PageNumber>')?100:0)).toISOString()},
     })) } } });
-  const rows = await (await reader()).first25(async items=>items.filter(item=>item.id!=="100000"));
-  expect(rows).toHaveLength(25);
+  const rows = await (await reader()).latest100(async items=>items.filter(item=>item.id!=="100000"));
+  expect(rows).toHaveLength(100);
   expect(rows.map(row=>row.id)).not.toContain('100000');
-  expect(rows[0].id).toBe('100001'); expect(rows[24].id).toBe('100025');
+  expect(rows[0].id).toBe('100001'); expect(rows[99].id).toBe('100100');
   expect(mock.call.mock.calls.map(c=>c[1])).toEqual(['GetUser','GetMyeBaySelling','GetMyeBaySelling']);
 });
 it("never saves a partial replacement selection when eligibility cannot be checked", async () => {
   mock.call.mockClear();
-  await expect((await reader()).first25(async ()=>{throw Error('history unavailable');})).rejects.toThrow('history unavailable');
+  await expect((await reader()).latest100(async ()=>{throw Error('history unavailable');})).rejects.toThrow('history unavailable');
 });
