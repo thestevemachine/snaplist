@@ -81,7 +81,9 @@ export const relisterTick = inngest.createFunction(
     if (typeof jobId !== "string" || !/^[a-f0-9-]{36}$/i.test(jobId)) return { idle: true };
     if (event.data?.recoveryRequest === missingListingRecovery)
       await prepareMissingListingRecovery(jobId, step);
-    for (let round = 0; round < 20; round++) {
+    // One bounded article per durable run avoids accumulating several slow
+    // eBay/image operations inside Vercel's five-minute request limit.
+    for (let round = 0; round < 1; round++) {
       const result = await step.run(`job-${round}-${jobId}`, () => processJob(jobId));
       if (result === "idle") return { idle: true };
       await step.sleep(`pace-${round}`, result === "advanced" ? "1s" : "5s");

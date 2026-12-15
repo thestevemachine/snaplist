@@ -14,11 +14,13 @@ it.each([{}, {jobId:""}, {jobId:"bad"}])("ignores legacy and invalid events with
 });
 it("runs only the explicitly requested job and stops when finished",async()=>{
  m.process.mockResolvedValueOnce("advanced").mockResolvedValueOnce("idle");const step=steps();await tick.handler({step,event:{data:{jobId:id}}});
- expect(m.process.mock.calls).toEqual([[id],[id]]);expect(m.db).not.toHaveBeenCalled();expect(step.sendEvent).not.toHaveBeenCalled();
+ expect(m.process.mock.calls).toEqual([[id]]);expect(step.sendEvent).toHaveBeenCalledWith("continue-work",{name:"relister/work.requested",data:{jobId:id}});
+ const next=steps();await tick.handler({step:next,event:{data:{jobId:id}}});
+ expect(m.process.mock.calls).toEqual([[id],[id]]);expect(m.db).not.toHaveBeenCalled();expect(next.sendEvent).not.toHaveBeenCalled();
 });
 it("retains the same target across bounded continuation events",async()=>{
  m.process.mockResolvedValue("advanced");const step=steps();expect(await tick.handler({step,event:{data:{jobId:id}}})).toEqual({continued:true});
- expect(m.process).toHaveBeenCalledTimes(20);expect(step.sendEvent).toHaveBeenCalledWith("continue-work",{name:"relister/work.requested",data:{jobId:id}});
+ expect(m.process).toHaveBeenCalledTimes(1);expect(step.sendEvent).toHaveBeenCalledWith("continue-work",{name:"relister/work.requested",data:{jobId:id}});
 });
 it("stops paused or idle work without another sleep or event",async()=>{
  const step=steps();await tick.handler({step,event:{data:{jobId:id}}});expect(step.sleep).not.toHaveBeenCalled();expect(step.sendEvent).not.toHaveBeenCalled();
