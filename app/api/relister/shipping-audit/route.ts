@@ -1,3 +1,4 @@
+import {sunglassesShippingPolicy} from "@/lib/ebay/sunglasses-shipping";
 import {NextRequest,NextResponse} from 'next/server';
 import {withAccount} from '@/lib/accounts/server';
 import {currentAccount} from '@/lib/accounts/context';
@@ -32,8 +33,10 @@ export const GET=withAccount(async(req:NextRequest)=>{
    const service=(s:any)=>Object.fromEntries(['ShippingService','ShippingServiceCost','ShippingServiceAdditionalCost','ShippingServicePriority','ShipToLocation','FreeShipping'].filter(k=>s[k]!==undefined).map(k=>[k,s[k]]));
    explicit.ShippingDetails={ShippingType:snapshot?.ShippingType??'Flat',ShippingServiceOptions:list(snapshot?.ShippingServiceOptions).map(service),InternationalShippingServiceOption:list(snapshot?.InternationalShippingServiceOption).map(service),ExcludeShipToLocation:snapshot?.ExcludeShipToLocation??[]};
    payloads.push(['same-price-explicit-shipping',explicit]);
+   const automaticProfile=await sunglassesShippingPolicy(token,job.seller)([row.outgoing!.PrimaryCategory.CategoryID,row.outgoing!.SecondaryCategory?.CategoryID],row.targetCents);
+   if(automaticProfile){const automatic=structuredClone(row.outgoing!);automatic.SellerProfiles.SellerShippingProfile={ShippingProfileID:automaticProfile.id};automatic.DispatchTimeMax=automaticProfile.handlingDays;payloads.push(['automatic-shipping-rule',automatic]);}
    for(const [name,payload]of payloads){const result:any=await tradingCall(token,'VerifyAddFixedPriceItem',payloadXml(payload));checks.push({name,price:payload.StartPrice,ack:result.Ack,errors:result.Errors??[]});}
-   return {ok:true,sku:row.listing.sku,profileId,policy:{id:policy.fulfillmentPolicyId,name:policy.name,marketplace:policy.marketplaceId,handlingTime:policy.handlingTime,shippingOptions:policy.shippingOptions,status:policy.status},checks};
+   return {ok:true,sku:row.listing.sku,profileId,automaticProfile,policy:{id:policy.fulfillmentPolicyId,name:policy.name,marketplace:policy.marketplaceId,handlingTime:policy.handlingTime,shippingOptions:policy.shippingOptions,status:policy.status},checks};
   });controller.enqueue(encoder.encode(JSON.stringify(result)));}
   catch{controller.enqueue(encoder.encode(JSON.stringify({ok:false,error:'Versanddiagnose derzeit nicht vollständig möglich.'})));}
   finally{controller.enqueue(encoder.encode('}'));controller.close();}

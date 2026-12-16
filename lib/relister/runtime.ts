@@ -1,3 +1,4 @@
+import { sunglassesShippingPolicy } from "../ebay/sunglasses-shipping";
 import { isMissingVaultObject } from "../accounts/vault-errors";
 import { accountDb, VAULT_BUCKET, isOwner } from "../accounts/server";
 import { accountScope, type AccountContext } from "../accounts/context";
@@ -66,6 +67,7 @@ export async function realAdapter(account: AccountContext, seller: string) {
     const token = await sellerAccessToken(undefined);
     if (!token) throw Error("eBay-Zugang fehlt.");
     const call = productionTransport(token);
+    const shippingPolicy = sunglassesShippingPolicy(token, seller);
     return new TradingAdapter(
       account.id,
       seller,
@@ -76,6 +78,10 @@ export async function realAdapter(account: AccountContext, seller: string) {
       undefined,
       (title) => accountScope.run(account, () => improveRelistTitle(title)),
       policyDefaults(token, seller),
+      async (payload, target) => {
+        const profile = await shippingPolicy([payload.PrimaryCategory.CategoryID, payload.SecondaryCategory?.CategoryID], target);
+        return profile ? { ...payload, DispatchTimeMax: profile.handlingDays, SellerProfiles: { ...payload.SellerProfiles, SellerShippingProfile: { ShippingProfileID: profile.id } } } : payload;
+      },
     );
   });
 }

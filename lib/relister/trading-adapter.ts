@@ -1,3 +1,4 @@
+import { sunglassesShippingProfile } from "../ebay/sunglasses-shipping";
 import sharp from "sharp";
 import { XMLBuilder } from "fast-xml-parser";
 import { assertTradingSuccess, tradingCall, list, xml } from "../ebay/trading";
@@ -142,6 +143,7 @@ export class TradingAdapter implements Adapter {
     private download: typeof fetchImage = fetchImage,
     private improveTitle: (title: string) => Promise<string> = async (title) => title,
     private defaults?: (raw: RawItem) => Promise<RawItem>,
+    private shippingPolicy?: (payload: Payload, target: number) => Promise<Payload>,
   ) {}
   private async raw(id: string) {
     if (!/^\d{6,20}$/.test(id)) throw Error("Ungültige Artikelnummer.");
@@ -240,6 +242,9 @@ export class TradingAdapter implements Adapter {
       );
   }
   async prepare(backup: Backup, target: number): Promise<Payload> {
+    const outgoing = this.shippingPolicy ? await this.shippingPolicy(backup.payload, target) : backup.payload;
+    if (outgoing.SellerProfiles.SellerShippingProfile.ShippingProfileID !== backup.payload.SellerProfiles.SellerShippingProfile.ShippingProfileID)
+      this.sources.get(backup.listing.id)?.note?.("Versandprofil für Sonnenbrillen ab 200 € automatisch gewählt: 3 Sobri 200€ ohne Speed Pack.");
     const checked = await publishableImages(await restoreImages(backup, this.storage)),
       images = checked.images,
       urls: string[] = [],
@@ -252,7 +257,7 @@ export class TradingAdapter implements Adapter {
         await this.upload(images[i], `relister-${backup.digest}-${i}.jpg`),
       );
     return {
-      ...backup.payload,
+      ...outgoing,
       Title: title,
       StartPrice: (target / 100).toFixed(2),
       PictureDetails: { PictureURL: urls },
@@ -436,11 +441,17 @@ export class TradingAdapter implements Adapter {
           diff(a[key], b[key], `${path}.${key}`);
       } else this.mismatches.push(path);
     };
+    // The owner explicitly authorized this one shipping-policy substitution.
+    // Compare the new policy ID and all other original settings normally.
+    let expectedSnapshot = backup.settingsSnapshot;
+    const approvedShipping = sunglassesShippingProfile(this.seller, [expected.PrimaryCategory.CategoryID, expected.SecondaryCategory?.CategoryID], target);
+    if (expectedSnapshot && approvedShipping && expected.SellerProfiles.SellerShippingProfile.ShippingProfileID === approvedShipping)
+      expectedSnapshot = { ...expectedSnapshot, SellerProfiles: { ...(expectedSnapshot.SellerProfiles as any), SellerShippingProfile: { ShippingProfileID: approvedShipping } } };
     const actualFields = policyComparable(fields, expected),
       expectedFields = policyComparable(expected, fields),
-      actualSettings = policyComparable(settings(raw), backup.settingsSnapshot),
+      actualSettings = policyComparable(settings(raw), expectedSnapshot),
       expectedSettings = policyComparable(
-        backup.settingsSnapshot,
+        expectedSnapshot,
         settings(raw),
       );
     diff(actualFields, expectedFields, "Angebot");

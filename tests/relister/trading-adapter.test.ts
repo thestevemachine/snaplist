@@ -26,7 +26,7 @@ vi.mock("../../lib/ebay/photo-upload", () => ({
   uploadOnePhoto: photo.upload,
 }));
 const id = "100000000001";
-function fixture() {
+function fixture(seller = "SIMULATION") {
   const payload = samplePayload(id);
   payload.PictureDetails.PictureURL = [
     "https://i.ebayimg.com/images/front",
@@ -47,7 +47,7 @@ function fixture() {
         Item: {
           ...(isNew ? state.newItem : state.source),
           ItemID: isNew ? "100000000002" : id,
-          Seller: { UserID: "SIMULATION" },
+          Seller: { UserID: seller },
           Quantity: 1,
           ListingDetails: { StartTime: "2020-01-01T00:00:00Z" },
           SellingStatus: {
@@ -94,7 +94,7 @@ function fixture() {
   }));
   const adapter = new TradingAdapter(
     "account",
-    "SIMULATION",
+    seller,
     call,
     { put: async () => {}, get: async () => fixtureImage },
     evidence,
@@ -398,4 +398,19 @@ it("keeps the immutable source backup but publishes only genuine large photos an
   expect(backup.images).toHaveLength(3); expect(backup.payload.PictureDetails.PictureURL).toHaveLength(3);
   expect(note).toHaveBeenCalledWith(expect.stringContaining('Bild 2'));
   await expect(adapter.assertSnapshot(backup)).resolves.toBeUndefined();
+});
+
+it("accepts only the authorized EUR-200 sunglasses profile change while preserving the original backup",async()=>{
+ const {adapter,payload,state}=fixture("ayeayeberlin");
+ payload.PrimaryCategory.CategoryID="79720";payload.StartPrice="239.70";
+ const original=structuredClone(payload);
+ const outgoing=structuredClone(payload);outgoing.SellerProfiles.SellerShippingProfile.ShippingProfileID="257833640025";outgoing.DispatchTimeMax="1";
+ state.newItem=structuredClone(outgoing);
+ const backup={payload:original,settingsSnapshot:{SellerProfiles:structuredClone(original.SellerProfiles),ShippingDetails:{old:"policy expansion"},ShipToLocations:["US"]}} as any;
+ const before=structuredClone(backup);
+ expect(await adapter.compare("100000000002",backup,23970,outgoing)).toBe(true);expect(backup).toEqual(before);
+ state.newItem.SellerProfiles.SellerReturnProfile.ReturnProfileID="wrong";
+ expect(await adapter.compare("100000000002",backup,23970,outgoing)).toBe(false);
+ state.newItem=structuredClone(outgoing);outgoing.StartPrice="199.99";state.newItem.StartPrice="199.99";
+ expect(await adapter.compare("100000000002",backup,19999,outgoing)).toBe(false);
 });

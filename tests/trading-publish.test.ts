@@ -556,3 +556,24 @@ it("lets the seller publish despite a material mismatch, returning a short warni
  expect(result.warnings).toContain("Titel/Material: Titan prüfen.");
  expect(calls.some(c=>c.call === "AddFixedPriceItem")).toBe(true);
 });
+
+it('uses the owner-approved no-SpeedPAK profile in both verification and publication for EUR-200 sunglasses',async()=>{
+ const originalFetch=globalThis.fetch;
+ const overridden=vi.fn(async(url:unknown,init:RequestInit={})=>{
+  const call=new Headers(init.headers).get('X-EBAY-API-CALL-NAME');
+  if(call==='GetUser')return reply('GetUser','<Ack>Success</Ack><User><UserID>ayeayeberlin</UserID><RegistrationAddress><Country>DE</Country><PostalCode>01234</PostalCode><CityName>Berlin</CityName></RegistrationAddress></User>');
+  if(String(url).includes('/fulfillment_policy?'))return Response.json({fulfillmentPolicies:[{fulfillmentPolicyId:'11',name:'Existing'},{fulfillmentPolicyId:'257833640025',name:'3 Sobri 200€ ohne Speed Pack'}]});
+  if(String(url).endsWith('/fulfillment_policy/257833640025'))return Response.json({fulfillmentPolicyId:'257833640025',marketplaceId:'EBAY_DE',name:'3 Sobri 200€ ohne Speed Pack',handlingTime:{unit:'DAY',value:1},shippingOptions:[{shippingServices:[{shippingServiceCode:'DE_DHLPaket'}]}]});
+  return originalFetch(url as string,init);
+ });
+ vi.stubGlobal('fetch',overridden);
+ const draft=input();draft.listing.title='Sonnenbrille';draft.listing.eyewear_kind='sunglasses';draft.listing.category_id='79720';draft.listing.secondary_category_id='45246';draft.listing.suggested_price=239.70;
+ draft.review={categoryId:'79720',secondaryCategoryId:'45246',expiresAt:Date.now()+60000,signature:''};
+ draft.review.signature=signReview('79720',draft.review.expiresAt,'45246');
+ const result=await submitTradingListing('private-token',draft,'verify');
+ const body=calls.find(c=>c.call==='VerifyAddFixedPriceItem')!.body;
+ expect(body).toContain('<ShippingProfileID>257833640025</ShippingProfileID>');
+ expect(result.warnings?.join(' ')).toContain('3 Sobri');expect(draft.shipping.fulfillmentPolicyId).toBe('11');
+ await submitTradingListing('private-token',draft,'publish');
+ expect(calls.find(c=>c.call==='AddFixedPriceItem')!.body).toContain('<ShippingProfileID>257833640025</ShippingProfileID>');
+});
