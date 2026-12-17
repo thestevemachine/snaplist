@@ -159,6 +159,9 @@ export async function processJob(id: string) {
       await advance(job, row, adapter, repo);
       return "advanced" as const;
     }
+    // Repair old pending flags once all rows are terminal; retention must not
+    // keep finished photo backups just because an earlier worker left this stale.
+    if (!eligible.length) await repo.save(job);
     return eligible.length ? "waiting" as const : "idle" as const;
   } finally {
     await db

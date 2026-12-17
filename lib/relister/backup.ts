@@ -4,7 +4,7 @@ import { digest } from "./engine";
 import { exclusions, type Listing, type Payload, type Backup } from "./domain";
 export interface BackupStorage {
   put(path: string, bytes: Buffer, mime: string): Promise<void>;
-  get(path: string): Promise<Buffer>;
+  get(path: string, options?: { fresh?: boolean }): Promise<Buffer>;
 }
 // Injectable storage enables the same byte-integrity checks in isolated tests
 // and the protected production bucket, without ever exposing signed URLs.
@@ -119,7 +119,7 @@ export async function secureRecoveryPackage(
   if (!row.backup || !row.outgoing || job.account !== row.backup.images[0]?.path.split("/")[0] ||
       row.backup.listing.id !== row.listing.id || row.backup.listing.seller !== job.seller ||
       !/^[A-F0-9]{32}$/.test(row.uuid)) throw Error("Wiederherstellungssicherung unvollständig.");
-  await restoreImages(row.backup, store);
+  await restoreImages(row.backup, { ...store, get: (path) => store.get(path, { fresh: true }) });
   const directory = row.backup.images[0].path.slice(0, -"image-0".length);
   const path = `${directory}recovery-${row.uuid}.json`;
   const bytes = Buffer.from(JSON.stringify(canonical({ version: 1, jobId: job.id,

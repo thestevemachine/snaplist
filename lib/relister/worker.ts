@@ -9,7 +9,7 @@ import { inngest } from "../cloud/inngest";
 import { accountDb } from "../accounts/server";
 import { processJob } from "./jobs";
 import { bucket } from "./store";
-import { expiredCompletedBackups } from "./retention";
+import { cleanupCompletedPage } from "./cleanup";
 import type { Job } from "./domain";
 export function backgroundReady() {
   return Boolean(
@@ -39,29 +39,7 @@ export const relisterRetention = inngest.createFunction(
     let cursor: string | undefined;
     for (let page = 0; ; page++) {
       const result = await step.run(`prune-completed-${page}`, async () => {
-        const db = accountDb();
-        const cutoff = Date.now() - 24 * 60 * 60 * 1000;
-        const query = db.from("relister_jobs")
-          .select("id,document,revision")
-          .eq("pending", false)
-          .lt("updated_at", new Date(cutoff).toISOString())
-          .order("id").limit(10);
-        const { data: records, error } = await (cursor ? query.gt("id", cursor) : query);
-        if (error) throw Error("Abgelaufene Sicherungen nicht verfügbar.");
-        for (const record of records ?? []) {
-          const job = record.document as Job;
-          const expired = expiredCompletedBackups(job, cutoff);
-          if (!expired) continue;
-          for (let i = 0; i < expired.paths.length; i += 100) {
-            const removed = await db.storage.from(bucket).remove(expired.paths.slice(i, i + 100));
-            if (removed.error) throw Error("Abgelaufene Bildsicherungen konnten nicht entfernt werden.");
-          }
-          const saved = await db.from("relister_jobs")
-            .update({ document: expired.document, revision: Number(record.revision) + 1 })
-            .eq("id", record.id).eq("pending", false).eq("revision", record.revision);
-          if (saved.error) throw Error("Bereinigter Auftrag konnte nicht gespeichert werden.");
-        }
-        return { cursor: records?.at(-1)?.id, more: records?.length === 10 };
+        return cleanupCompletedPage(cursor);
       });
       if (!result.more || !result.cursor) return;
       cursor = result.cursor;

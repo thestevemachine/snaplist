@@ -11,6 +11,7 @@ import {
 import { riskProbe } from "./risk";
 import { bucket } from "./store";
 import type { BackupStorage } from "./backup";
+import { cacheBackupReads } from "./storage-cache";
 import { improveRelistTitle } from "./title";
 import { policyDefaults } from "./policy-defaults";
 export async function backgroundAccount(id: string): Promise<AccountContext> {
@@ -40,7 +41,7 @@ export function imageStore(account: string): BackupStorage {
     if (!path.startsWith(`${account}/`) || path.includes(".."))
       throw Error("Kontofremder Sicherungspfad.");
   };
-  return {
+  return cacheBackupReads({
     async put(path, bytes, mime) {
       check(path);
       const old = await db.storage.from(bucket).download(path);
@@ -60,7 +61,7 @@ export function imageStore(account: string): BackupStorage {
       if (r.error || !r.data) throw Error("Sicherung fehlt.");
       return Buffer.from(await r.data.arrayBuffer());
     },
-  };
+  });
 }
 export async function realAdapter(account: AccountContext, seller: string) {
   return accountScope.run(account, async () => {
