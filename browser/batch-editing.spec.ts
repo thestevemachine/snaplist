@@ -67,3 +67,36 @@ test('creates only the two replacement drafts after splitting',async({page})=>{
  await page.locator('.card-details-toggle').last().click();
  await expect(page.getByLabel('Beschreibung',{exact:true}).last()).toHaveValue('Do not overwrite');
 });
+
+async function seedUnassigned(page:Page){
+ await seed(page);
+ await page.evaluate(async()=>{
+  const db=await new Promise<IDBDatabase>(resolve=>{const r=indexedDB.open('listing-writer-drafts');r.onsuccess=()=>resolve(r.result)});
+  const tx=db.transaction('workspace','readwrite'),store=tx.objectStore('workspace'),r=store.get('current');
+  r.onsuccess=()=>{const draft=r.result;draft.groups=draft.groups.filter((g:any)=>g.id==='g2');draft.orphanIds=['p1','p2','p3','p4'];draft.step='review';store.put(draft,'current')};
+  await new Promise<void>(resolve=>tx.oncomplete=()=>{db.close();resolve()});
+ });
+ await page.reload();await saved(page);
+}
+test('confirms all unclear photos as one unit and persists the assignment',async({page})=>{
+ await seedUnassigned(page);
+ await expect(page.getByRole('button',{name:'Erst offene Fotozuordnung bestätigen'})).toBeDisabled();
+ await page.getByRole('button',{name:'Diese Fotos gehören zu einer Brille – bestätigen'}).click();await saved(page);
+ await expect(page.locator('.needs-review')).toHaveCount(0);
+ await expect(page.getByRole('button',{name:'1 fehlende Entwürfe erstellen'})).toBeEnabled();
+ await page.reload();await saved(page);await expect(page.locator('.board-item')).toHaveCount(2);await expect(page.locator('.needs-review')).toHaveCount(0);
+});
+test('splits unclear photos, confirms each unit, and creates exactly one draft per unit',async({page})=>{
+ await seedUnassigned(page);const requests:number[]=[];
+ page.on('request',request=>{if(new URL(request.url()).pathname==='/api/analyze')requests.push(request.postDataJSON().images.length)});
+ await page.locator('.needs-review').getByRole('button',{name:'Danach trennen',exact:true}).nth(1).click();
+ await expect(page.locator('.unassigned-unit')).toHaveCount(2);
+ await page.getByRole('button',{name:'Zuordnung bestätigen (2 Brillen)'}).click();await saved(page);
+ await page.getByRole('button',{name:'2 fehlende Entwürfe erstellen'}).click();await expect(page.locator('.listing-card.status-done')).toHaveCount(3);await saved(page);
+ expect(requests).toEqual([2,2]);
+ await page.locator('.card-details-toggle').first().click();await expect(page.getByLabel('Beschreibung',{exact:true}).first()).toHaveValue('Do not overwrite');
+ const count=await page.evaluate(async()=>{
+  const db=await new Promise<IDBDatabase>(resolve=>{const r=indexedDB.open('listing-writer-drafts');r.onsuccess=()=>resolve(r.result)});
+  const r=db.transaction('workspace').objectStore('workspace').get('current');return await new Promise<any>(resolve=>r.onsuccess=()=>{db.close();resolve({photos:r.result.photos.length,orphans:r.result.orphanIds.length,ids:r.result.groups.flatMap((g:any)=>g.photoIds)})});
+ });expect(count.photos).toBe(5);expect(count.orphans).toBe(0);expect(new Set(count.ids).size).toBe(5);
+});

@@ -1,5 +1,5 @@
 "use client";
-import { canRegroup, splitDraftGroup } from "@/lib/regroup";
+import { canRegroup, splitDraftGroup, confirmUnassigned } from "@/lib/regroup";
 import {measureLocal} from "@/lib/cv-client";
 import {cvCandidate} from "@/lib/cv-queue";
 import {cvKey,keepCvMeasurement} from "@/lib/cv-measurement";
@@ -703,6 +703,17 @@ export default function Home() {
       return prev.filter((g) => g.id !== groupId);
     });
 
+  function confirmUnassignedPhotos(parts:string[][]) {
+    if(readOnly || queueBusy.current || inFlight.current.size || sorting)
+      throw Error("Bitte die laufende Bearbeitung abwarten.");
+    if(parts.flat().some(id=>!photoMap.has(id) || photoMap.get(id)?.separator))
+      throw Error("Ein Foto ist nicht verfügbar. Bitte die offenen Fotos erneut prüfen.");
+    const result=confirmUnassigned(groupsRef.current,orphanIds,parts,newId);
+    groupsRef.current=result.groups;
+    setGroups(result.groups);
+    setOrphanIds(result.orphanIds);
+  }
+
   const addGroup = () =>
     setGroups((prev) => [
       ...prev,
@@ -967,6 +978,7 @@ export default function Home() {
     await startQueue(ids, "write", (id) => writeGroup(id, true));
   };
   const writeAll = async () => {
+    if(orphanIds.length){setStep("review");return;}
     // Only write listings that don't exist yet. Re-running everything after a
     // trip back to the review step re-billed the AI for unchanged listings
     // (issue #30) — groups whose photos changed are reset to "idle" by
@@ -1752,6 +1764,7 @@ export default function Home() {
           splitDisabled={busy}
           onDeleteGroup={deleteGroup}
           onAddGroup={addGroup}
+          onConfirmUnassigned={confirmUnassignedPhotos}
           onWriteAll={writeAll}
           onBack={() => setStep("upload")}
           onOpenDrafts={() => setStep("listings")}

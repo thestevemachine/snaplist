@@ -2758,3 +2758,8 @@ html {
   .wrap input:not([type="checkbox"]):not([type="radio"]),
   .wrap select, .wrap textarea { font-size: 16px; }
 }
+
+.unassigned-unit { padding-block: 1rem; }
+.unassigned-unit + .unassigned-unit { border-top: 2px solid var(--color-border); margin-top: .75rem; }
+.unassigned-unit > strong { display: block; margin-bottom: .75rem; }
+.unassigned-unit .btn { width: 100%; margin-top: .35rem; }

@@ -1,7 +1,7 @@
 "use client";
 
-import { canRegroup } from "@/lib/regroup";
-import { useState } from "react";
+import { canRegroup, partitionUnassigned } from "@/lib/regroup";
+import { useEffect, useState } from "react";
 import type { ItemGroup, Photo } from "@/lib/types";
 
 interface ReviewBoardProps {
@@ -18,6 +18,7 @@ interface ReviewBoardProps {
   onWriteAll: () => void;
   onBack: () => void;
   onOpenDrafts?: () => void;
+  onConfirmUnassigned: (parts: string[][]) => void;
 }
 
 function MoveSelect({
@@ -191,7 +192,27 @@ export function ReviewBoard({
   onWriteAll,
   onBack,
   onOpenDrafts,
+  onConfirmUnassigned,
 }: ReviewBoardProps) {
+  const [unassignedCuts,setUnassignedCuts]=useState<Set<string>>(new Set());
+  const [confirmationError,setConfirmationError]=useState("");
+  useEffect(()=>{
+    const valid=new Set(orphanIds.slice(0,-1));
+    setUnassignedCuts(previous=>{
+      const next=new Set([...previous].filter(id=>valid.has(id)));
+      return next.size===previous.size ? previous : next;
+    });
+    setConfirmationError("");
+  },[orphanIds]);
+  const units=partitionUnassigned(orphanIds,unassignedCuts);
+  function toggleUnassignedCut(id:string) {
+    setUnassignedCuts(previous=>{const next=new Set(previous);next.has(id)?next.delete(id):next.add(id);return next;});
+    setConfirmationError("");
+  }
+  function confirmUnits() {
+    try {onConfirmUnassigned(units);setUnassignedCuts(new Set());setConfirmationError("");}
+    catch(error){setConfirmationError((error as Error).message);}
+  }
   const totalPhotos =
     groups.reduce((n, g) => n + g.photoIds.length, 0) + orphanIds.length;
   const usableGroups = groups.filter((g) => g.photoIds.length > 0);
@@ -258,22 +279,30 @@ export function ReviewBoard({
             <span
               style={{ fontSize: "0.82rem", color: "var(--color-ink-faint)" }}
             >
-              Diese Fotos konnten nicht eindeutig zugeordnet werden. Bitte ordne
-              sie einem Artikel zu.
+              Diese Fotos konnten nicht eindeutig zugeordnet werden. Gehören sie zu einer Brille, bestätige sie zusammen. Sind mehrere Brillen enthalten, trenne nach dem letzten Foto jeder Brille.
             </span>
           </header>
-          <div className="board-thumbs">
-            {orphanIds.map((pid) => (
-              <Thumb
-                key={pid}
-                photoId={pid}
-                groupId="orphans"
-                groups={groups}
-                photoById={photoById}
-                onMovePhoto={onMovePhoto}
-              />
-            ))}
-          </div>
+          {units.map((unit,index)=>(
+            <div className="unassigned-unit" key={unit[0]}>
+              <strong>Brille {index+1} · {unit.length} Fotos</strong>
+              <div className="board-thumbs">
+                {unit.map(pid=>(
+                  <div key={pid}>
+                    <Thumb photoId={pid} groupId="orphans" groups={groups} photoById={photoById} onMovePhoto={onMovePhoto} />
+                    {pid!==orphanIds.at(-1) && <button type="button" className="btn btn-ghost" disabled={splitDisabled}
+                      aria-pressed={unassignedCuts.has(pid)} onClick={()=>toggleUnassignedCut(pid)}>
+                      {unassignedCuts.has(pid) ? "Trennung aufheben" : "Danach trennen"}
+                    </button>}
+                  </div>
+                ))}
+              </div>
+            </div>
+          ))}
+          <button type="button" className="btn btn-primary" disabled={splitDisabled} onClick={confirmUnits}>
+            {units.length===1 ? "Diese Fotos gehören zu einer Brille – bestätigen" : `Zuordnung bestätigen (${units.length} Brillen)`}
+          </button>
+          <p>Danach wird für jede bestätigte Brille ein eigener Entwurf erstellt, sobald du unten „Fehlende Entwürfe erstellen“ anklickst.</p>
+          {confirmationError && <p role="alert" className="note-error">{confirmationError}</p>}
         </article>
       )}
 
@@ -289,9 +318,9 @@ export function ReviewBoard({
           type="button"
           className="btn btn-primary"
           onClick={onWriteAll}
-          disabled={usableGroups.length === 0 || splitDisabled}
+          disabled={usableGroups.length === 0 || splitDisabled || orphanIds.length > 0}
         >
-          ✍️ {pending.length ? `${pending.length} fehlende Entwürfe erstellen` : "Vorhandene Entwürfe öffnen"}
+          ✍️ {orphanIds.length ? "Erst offene Fotozuordnung bestätigen" : pending.length ? `${pending.length} fehlende Entwürfe erstellen` : "Vorhandene Entwürfe öffnen"}
         </button>
       </div>
     </section>
