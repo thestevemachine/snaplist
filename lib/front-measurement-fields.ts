@@ -1,6 +1,6 @@
 import {photoMeasurement} from "./measurement-photos";
 import {measurementChoice} from "./measurement-choice";
-import {lensReference} from "./lens-reference";
+import {calculationLensReference as lensReference} from "./lens-reference";
 import type { ListingResult } from "./types";
 import type { AspectMeta } from "./ebay/taxonomy";
 
@@ -11,7 +11,8 @@ export function frontMeasurementFields(
   meta: AspectMeta[],
 ): Partial<ListingResult> | undefined {
   const m = listing.frontMeasurement;
-  const useFront=Boolean(lensReference(listing) && m && m.status!=="unavailable" && !m.reasons.some(reason=>reason.startsWith("Referenzprüfung:")));
+  const ref=lensReference(listing);
+  const useFront=Boolean(ref && (ref.source!=="estimate" || (m?.referenceSource==="estimate" && m.referenceMm===ref.mm)) && m && m.status!=="unavailable" && !m.reasons.some(reason=>reason.startsWith("Referenzprüfung:")));
   if(!useFront && !["lensWidth","lensHeight","totalWidth","bridgeWidth","templeLength"].some(d=>photoMeasurement(listing,d as import("./measurement-photos").MeasurementDimension))) return;
   const specifics = { ...listing.item_specifics };
   const estimates = { ...listing.estimates };

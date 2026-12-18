@@ -2,12 +2,13 @@
 import { useState, useEffect } from "react";
 import type { AccountOptions } from "@/lib/ebay/publish";
 import type { ItemGroup } from "@/lib/types";
-import { loadAccountOptions } from "@/lib/account-options-client";
+import { persistShopPreferences } from "@/lib/shop-preferences-client";
+import { clearAccountOptions, loadAccountOptions } from "@/lib/account-options-client";
 import {
   emptyPreferences,
   policyFields,
   readShopPreferences,
-  saveShopPreferences,
+  cacheShopPreferences,
   validPolicyDefaults,
   type ShopPreferences,
 } from "@/lib/shop-preferences";
@@ -91,7 +92,7 @@ export function ShopSettings({
       );
     return options;
   }
-  function action(apply: boolean) {
+  async function action(apply: boolean) {
     setError("");
     setMessage("");
     try {
@@ -102,14 +103,20 @@ export function ShopSettings({
           `Vorgaben auf ${count} unveröffentlichte Entwürfe angewendet. Bitte die Detailkarten prüfen.`,
         );
       } else {
-        saveShopPreferences(account.sellerKey!, settings);
-        setSaved(settings);
+        setBusy(true);
+        const confirmed = await persistShopPreferences(account.sellerKey!, settings);
+        cacheShopPreferences(account.sellerKey!, confirmed);
+        clearAccountOptions();
+        setSettings(confirmed);
+        setSaved(confirmed);
         setMessage(
-          "Vorgaben für künftige Batches auf diesem Gerät gespeichert. Bestehende Karten bleiben unverändert.",
+          "Vorgaben in deinem Snaplist-Konto gespeichert. Sie werden auch auf anderen Geräten automatisch geladen. Bestehende Karten bleiben unverändert.",
         );
       }
     } catch (e) {
       setError((e as Error).message);
+    } finally {
+      setBusy(false);
     }
   }
   return (
@@ -166,7 +173,7 @@ export function ShopSettings({
         </summary>
         <p>
           Einmal auswählen, für künftige Angebote verwenden. Gespeichert pro
-          eBay-Konto in diesem Browser; Änderungen bleiben in jeder Detailkarte
+          eBay-Konto in deinem Snaplist-Konto; Änderungen bleiben in jeder Detailkarte
           möglich.
         </p>
         <fieldset disabled={disabled || busy}>
@@ -244,11 +251,12 @@ export function ShopSettings({
                 </label>
               ))}
               <p>
-                <strong>Vorgaben für neue Brillen:</strong> Neu ohne Etikett ·
+                <strong>Vorgaben für neue Brillen und Etuis:</strong> Neu ohne Etikett ·
                 EAN: Nicht zutreffend. In jeder Karte änderbar.
+                <br />Andere Artikel erhalten eine KI-Beschreibung und standardmäßig den Zustand Gebraucht. Die Geschichte lässt sich pro Artikel einschalten.
               </p>
               <label style={{ display: "block" }}>
-                Beschreibungsvorlage (Deutsch / Englisch)
+                Beschreibungsvorlage für Brillen und Etuis (Deutsch / Englisch)
                 <textarea
                   aria-label="Beschreibungsvorlage"
                   rows={12}
@@ -285,21 +293,21 @@ export function ShopSettings({
                 <button
                   className="btn btn-ghost"
                   type="button"
-                  onClick={() => action(false)}
+                  onClick={() => void action(false)}
                 >
                   Als Standard für künftige Batches speichern
                 </button>
               </p>
               <p>
-                Die folgende Aktion ersetzt Zustand, EAN und ausgewählte
+                Bei Brillen und Etuis ersetzt diese Aktion Zustand und EAN. Ausgewählte
                 Rahmenbedingungen in allen unveröffentlichten Karten. Eine
-                ausgefüllte Beschreibungsvorlage wird ebenfalls übernommen.
+                Brillen- oder Etui-Beschreibungsvorlagen werden ebenfalls übernommen. Andere Artikel behalten ihre KI-Beschreibung.
                 Bereits veröffentlichte Angebote bleiben unverändert.
               </p>
               <button
                 className="btn btn-ghost"
                 type="button"
-                onClick={() => action(true)}
+                onClick={() => void action(true)}
               >
                 Vorgaben auf aktuellen Batch anwenden
               </button>

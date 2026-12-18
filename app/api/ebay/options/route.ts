@@ -1,3 +1,5 @@
+import { currentAccount } from "@/lib/accounts/context";
+import { storedShopPreferences } from "@/lib/shop-preferences-server";
 import {withAccount} from "@/lib/accounts/server";
 import { NextRequest, NextResponse } from "next/server";
 import { guardApiRequest } from "@/lib/api-guard";
@@ -20,10 +22,12 @@ async function handlePOST(req: NextRequest) {
           },
           { status: 401 },
         );
-      return NextResponse.json({
-        ok: true,
-        options: await fetchTradingOptions(token),
-      });
+      const options = await fetchTradingOptions(token);
+      if (currentAccount() && options.sellerKey) {
+        try { options.shopPreferences = await storedShopPreferences(options.sellerKey); }
+        catch { options.shopPreferencesUnavailable = true; }
+      }
+      return NextResponse.json({ ok: true, options });
     } catch (e) {
       return NextResponse.json(
         { ok: false, error: (e as Error).message },

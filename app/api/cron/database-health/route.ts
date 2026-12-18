@@ -1,4 +1,5 @@
 import { timingSafeEqual } from "node:crypto";
+import { cleanupCompletedPage } from "@/lib/relister/cleanup";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -8,7 +9,7 @@ function reply(status: number, ok: boolean) {
   return Response.json({ ok }, { status, headers: { "Cache-Control": "no-store" } });
 }
 
-// Read-only health check: never fetch, decrypt, refresh or write OAuth tokens.
+// Health check and expired completed-photo cleanup. Never access OAuth tokens.
 // Three tiny uncached reads per daily run provide real database activity.
 export async function GET(request: Request) {
   const secret = process.env.CRON_SECRET;
@@ -36,6 +37,15 @@ export async function GET(request: Request) {
       const rows: unknown = await response.json();
       if (!Array.isArray(rows) || rows.length !== 1 || rows[0]?.id !== 1)
         return reply(503, false);
+    }
+    // A daily fallback also prunes photos if the workflow provider is paused.
+    if (process.env.RELISTER_ENABLED === "true") {
+      let cursor: string | undefined;
+      for (let page = 0; page < 20; page++) {
+        const result = await cleanupCompletedPage(cursor);
+        if (!result.more) break;
+        cursor = result.cursor;
+      }
     }
     return reply(200, true);
   } catch {

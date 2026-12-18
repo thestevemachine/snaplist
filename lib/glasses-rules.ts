@@ -1,3 +1,5 @@
+import { BASIC_FRAME_SHAPE_PROMPT, basicFrameShape, frameShapeEvidence, lensShapeKeys, frameShapeKeys } from "./frame-shape";
+import { isEyewearCase } from "./listing-mode";
 import { cleanListingText } from "./listing-content-rules";
 import type { ListingResult } from "./types";
 import type { AspectMeta } from "./ebay/taxonomy";
@@ -12,8 +14,9 @@ export function componentFrameColors(l: ListingResult): string[] {
 }
 export const GLASSES_RULES_VERSION = 5;
 export function isGlasses(l: ListingResult) {
+  if (isEyewearCase(l) || l.eyewear_kind === "not_eyewear") return false;
   return (
-    (l.eyewear_kind !== undefined && l.eyewear_kind !== "not_eyewear") ||
+    l.eyewear_kind !== undefined ||
     isSunglasses(l) ||
     /\b(brille[n]?|brillenfassung(?:en)?|eyeglasses|eyeglass|spectacles)\b/i.test(
       [l.title, l.item_type, l.category_hint].join(" "),
@@ -126,15 +129,22 @@ export function germanAspects(
   aspects: Record<string, string[]>,
   meta: AspectMeta[],
 ) {
-  const lensShape = ["Glasform", "Scheibenform", "Lens Shape"]
-    .map((k) => l.item_specifics?.[k])
-    .find(Boolean);
-  if (lensShape && /^(rund|round)$/i.test(lensShape.trim())) {
-    for (const m of meta.filter((m) =>
-      /^(Brillenform|Rahmenform|Fassungsform|Form)$/i.test(m.name),
-    )) {
-      const round = m.values.find((v) => /^rund$/i.test(v));
-      if (round) aspects[m.name] = [round];
+  const lensField = lensShapeKeys.find(key=>basicFrameShape(l.item_specifics?.[key] ?? ""));
+  const lensShape = lensField ? l.item_specifics?.[lensField] : undefined;
+  // Prefer one coarse shape, retaining only values supported by this category.
+  for (const m of meta.filter(m=>frameShapeKeys.includes(m.name))) {
+    const selected = aspects[m.name] ?? (l.item_specifics?.[m.name] !== undefined ? [l.item_specifics[m.name]] : undefined);
+    // A seller-cleared field stays clear, except for an explicit lens outline.
+    if(selected && !selected.some(Boolean) && !lensShape)continue;
+    const raw = lensShape || selected?.join(" ") || frameShapeKeys.map(key=>(aspects[key] ?? [l.item_specifics?.[key]]).filter(Boolean).join(" ")).find(Boolean) || "";
+    const basic = basicFrameShape(raw);
+    if(!basic)continue;
+    const value = m.values.find(value=>value.toLowerCase()===basic.toLowerCase()) ??
+      (!m.values.length && m.mode!=="SELECTION_ONLY" ? basic : undefined);
+    if(value) {
+      aspects[m.name]=[value];
+      if(lensField && l.evidence?.[lensField]) l.evidence[m.name]=l.evidence[lensField];
+      if(lensField && l.estimates?.[lensField] !== undefined) l.estimates[m.name]=l.estimates[lensField];
     }
   }
   for (const m of meta) {
@@ -413,7 +423,7 @@ export function germanGlassesTitle(l: ListingResult, meta: AspectMeta[]) {
   const concrete = [...new Set(candidates)].filter(v=>!/^mehrfarbig$/i.test(v));
   color = concrete.length ? concrete.slice(0,2).join(" ") : color;
   const shapeRaw =
-    fact(l, [
+    frameShapeEvidence(l)?.value ?? fact(l, [
       "Brillenform",
       "Rahmenform",
       "Fassungsform",
@@ -427,9 +437,12 @@ export function germanGlassesTitle(l: ListingResult, meta: AspectMeta[]) {
       shapeRaw.split(" | ").map((v) => translations[v.toLowerCase()] ?? v),
     ),
   ].join(" ");
-  if(/eckig|rechteck|rectangular|square/i.test(shape)) shape=shape.replace(/\bgeometr(?:isch|ic|ical)\b/gi, "").trim();
+  // Geometrisch is not a useful coarse shape or a substitute for Eckig.
+  shape=shape.replace(/\bgeometr(?:isch|ic|ical)\b/gi, "").trim();
+  const basic = basicFrameShape(shape);
+  if(basic === "Eckig")shape="Eckig";
   const round = /^(rund|round|panto|rund panto)$/i.test(shape);
-  let shapeText = round ? "Rund Panto" : /oval|pilot|aviator/i.test(shape) ? "Pilot Oval" : shape;
+  let shapeText = round ? "Rund Panto" : basic === "Oval" ? (/pilot|aviator/i.test(shape) ? "Pilot Oval" : "Oval") : shape;
   const material = categoryTitleValue(l, meta, [
     "Rahmenmaterial",
     "Fassungsmaterial",
@@ -485,14 +498,14 @@ export function germanGlassesTitle(l: ListingResult, meta: AspectMeta[]) {
   // Fit each useful keyword independently: a long keyword must not discard shorter ones.
   for (const extra of extras) {
     const word = cleanListingText(extra).replace(/\blilac\b/gi,"Lila").trim();
-    if (/geometr/i.test(word) && /eckig|rechteck/i.test(shape)) continue;
+    if (/\bgeometr(?:isch|ic|ical)\b/i.test(word)) continue;
     if (!word || parts.join(" ").toLowerCase().includes(word.toLowerCase()))
       continue;
     if ([...parts, word].join(" ").length <= 80) parts.push(word);
   }
   return cleanListingText(parts.join(" ").replace(/\s+/g, " ")).slice(0, 80);
 }
-export const GERMAN_LISTING_PROMPT = `\n For eyewear: MPN/Herstellernummer is not the model number; leave it empty unless explicitly identified as a manufacturer part number. Default Abteilung to Unisex Erwachsene when unclear; Vintage to Nein when uncertain. Sonnenbrillen have Produktart Sonnenbrille. Determine shape from the LENS outline: round lenses mean Rund even in a rectangular outer frame. Temple length includes mm. For eBay.de write title, description, condition_notes, search terms, keywords, and item-specific names and values in German. Keep JSON keys and enum values unchanged. For eyewear use Marke, Modellnummer, Fassungsfarbe, Fassungsmaterial, Form, Abteilung, Glasbreite, Gesamtbreite. Brand/model identifiers and dimensions must be read from a label with an exact quote, never inferred. A lens width is not total frame width. Use Herren, Damen or Herren Damen in the title, never unisex, never xy. Title order: Marke Brille (or Sonnenbrille) Geschlecht Farbe Form Material (if supported) Modellnummer/model name keywords; round frames use Rund Panto before Farbe. Maximum 80 characters, prioritize brand and model. Prioritize exact model number, model name and manufacturer color code/name over generic adjectives. Read country of manufacture from inscriptions; never infer it from brand nationality. Include a proven Japan, Frankreich, Deutschland, Italien or Nordic country (Dänemark, Schweden, Norwegen, Finnland, Island) in the title before generic style keywords when space permits. Prefer concise useful search terms shared across German and English when accurate (Pilot, Oval, Panto); no invented translations or arbitrary extra shapes. Avoid filler adjectives; use leicht only as a last-priority replacement for Leichtgewicht. For Besonderheiten supply every matching visible feature and at least one when supported. Randlos is not Halbrand: Nylor means nylon-mounted semi-rimless construction and MUST use Halbrand/Halbrahmen, never Randlos or Vollrand; do not label rimless frames Vollrand or Halbrand. Rectangular frames may also be Eckig. For Thema AND Charakter suggest five relevant style associations each when the category allows multiple values and free text; derive original descriptive associations from visible shape, color and design, e.g. Retro, Panto, Minimalistisch, Y2K, 80er-Stil, 90er-Stil, 2000er-Stil or 2010er-Stil only when visually compatible; decade themes (70er, 80er, 90er) describe style only, never the production year. Do not add incompatible themes just to reach five. Extract visible rim construction (Randlos, Halbrand, Vollrand) and all genuinely matching style/character values. Use multiple relevant values when supported; never invent licensed fictional characters, brand affiliations or actual production years; Charakter may describe a style persona, not a claimed affiliation. Standard colors (Tortoise becomes Braun, Lilac becomes Lila). Report Hauptfarbe as the visibly dominant frame color and list it FIRST in color and Fassungsfarbe; minor gold accents never displace a dominant purple/lilac front. Keep model identifiers unchanged, but translate color names in the title to German. Prefer Eckig or Rechteckig for visibly angular/rectangular lens outlines; use Geometrisch only if a more precise shape genuinely cannot be determined. Inspect the colors of both front and temples, even when one is metal and another acetate: Emit Frontfarbe and Bügelfarbe separately when visibly different, and include both in Fassungsfarbe and color. Both colors must be included in the title. Two colors must be two separate standard words/values, e.g. Grün | Gold, not Grün-Gold. Report only the one or two MAIN frame colors, dominant first. Ignore tiny decorative accents, reflections and darker shades of the same hue. A red/brown shaded frame whose main impression is red is Rot only. A gold/black frame with tiny blue accents is Gold | Schwarz, never Mehrfarbig. Do not use Mehrfarbig just because a third minor color is visible. Frontfarbe, Bügelfarbe, Fassungsfarbe and color must consistently contain main colors only. Do not count lens color as frame color. Only add kleine Gläser for a proven lens width below 47 mm. If total frame width is known and exceeds 139 mm, place groß L XL immediately after the shape, including when the width is a marked front-photo estimate. If rhinestones are visibly present, report Strass as a visible feature and put Strass immediately after the shape (before groß L XL if both apply). Gold is the primary color keyword for rose-gold frames; add Roségold only if room remains after useful identifiers. Never infer rhinestones from brand or style. Seller default: unworn without case, in German Ungetragen ohne Etui. Do not infer or describe condition from photos; use only the seller-provided condition. Do not add a generic sales template; that is supplied by the seller settings.`;
+export const GERMAN_LISTING_PROMPT = BASIC_FRAME_SHAPE_PROMPT + `\n For eyewear: MPN/Herstellernummer is not the model number; leave it empty unless explicitly identified as a manufacturer part number. Default Abteilung to Unisex Erwachsene when unclear; Vintage to Nein when uncertain. Sonnenbrillen have Produktart Sonnenbrille. Determine shape from the LENS outline: round lenses mean Rund even in a rectangular outer frame. Temple length includes mm. For eBay.de write title, description, condition_notes, search terms, keywords, and item-specific names and values in German. Keep JSON keys and enum values unchanged. For eyewear use Marke, Modellnummer, Fassungsfarbe, Fassungsmaterial, Form, Abteilung, Glasbreite, Gesamtbreite. Brand/model identifiers and dimensions must be read from a label with an exact quote, never inferred. A lens width is not total frame width. Use Herren, Damen or Herren Damen in the title, never unisex, never xy. Title order: Marke Brille (or Sonnenbrille) Geschlecht Farbe Form Material (if supported) Modellnummer/model name keywords; round frames use Rund Panto before Farbe. Maximum 80 characters, prioritize brand and model. Prioritize exact model number, model name and manufacturer color code/name over generic adjectives. Read country of manufacture from inscriptions; never infer it from brand nationality. Include a proven Japan, Frankreich, Deutschland, Italien or Nordic country (Dänemark, Schweden, Norwegen, Finnland, Island) in the title before generic style keywords when space permits. Prefer concise useful search terms shared across German and English when accurate (Pilot, Oval, Panto); no invented translations or arbitrary extra shapes. Avoid filler adjectives; use leicht only as a last-priority replacement for Leichtgewicht. For Besonderheiten supply every matching visible feature and at least one when supported. Randlos is not Halbrand: Nylor means nylon-mounted semi-rimless construction and MUST use Halbrand/Halbrahmen, never Randlos or Vollrand; do not label rimless frames Vollrand or Halbrand. Rectangular frames use the coarse Form Eckig, including those with rounded corners. For Thema AND Charakter suggest five relevant style associations each when the category allows multiple values and free text; derive original descriptive associations from visible shape, color and design, e.g. Retro, Panto, Minimalistisch, Y2K, 80er-Stil, 90er-Stil, 2000er-Stil or 2010er-Stil only when visually compatible; decade themes (70er, 80er, 90er) describe style only, never the production year. Do not add incompatible themes just to reach five. Extract visible rim construction (Randlos, Halbrand, Vollrand) and all genuinely matching style/character values. Use multiple relevant values when supported; never invent licensed fictional characters, brand affiliations or actual production years; Charakter may describe a style persona, not a claimed affiliation. Standard colors (Tortoise becomes Braun, Lilac becomes Lila). Report Hauptfarbe as the visibly dominant frame color and list it FIRST in color and Fassungsfarbe; minor gold accents never displace a dominant purple/lilac front. Keep model identifiers unchanged, but translate color names in the title to German. Prefer Eckig, Rund or Oval as the primary shape. Do not use Geometrisch as a fallback; unclear shapes remain open with a Prüfhinweis. Inspect the colors of both front and temples, even when one is metal and another acetate: Emit Frontfarbe and Bügelfarbe separately when visibly different, and include both in Fassungsfarbe and color. Both colors must be included in the title. Two colors must be two separate standard words/values, e.g. Grün | Gold, not Grün-Gold. Report only the one or two MAIN frame colors, dominant first. Ignore tiny decorative accents, reflections and darker shades of the same hue. A red/brown shaded frame whose main impression is red is Rot only. A gold/black frame with tiny blue accents is Gold | Schwarz, never Mehrfarbig. Do not use Mehrfarbig just because a third minor color is visible. Frontfarbe, Bügelfarbe, Fassungsfarbe and color must consistently contain main colors only. Do not count lens color as frame color. Only add kleine Gläser for a proven lens width below 47 mm. If total frame width is known and exceeds 139 mm, place groß L XL immediately after the shape, including when the width is a marked front-photo estimate. If rhinestones are visibly present, report Strass as a visible feature and put Strass immediately after the shape (before groß L XL if both apply). Gold is the primary color keyword for rose-gold frames; add Roségold only if room remains after useful identifiers. Never infer rhinestones from brand or style. Seller default: unworn without case, in German Ungetragen ohne Etui. Do not infer or describe condition from photos; use only the seller-provided condition. Do not add a generic sales template; that is supplied by the seller settings.`;
 
 function numericWidth(l:ListingResult,keys:string[]) {
  const f=fact(l,keys);if(!f) return;

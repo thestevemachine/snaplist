@@ -1,3 +1,5 @@
+import { BASIC_FRAME_SHAPE_PROMPT } from "../frame-shape";
+import { isGlasses } from "../glasses-rules";
 import { DEFAULT_AI_MODEL } from "@/lib/ai-defaults";
 import {
   ALWAYS_ESTIMATE,
@@ -161,7 +163,7 @@ export async function fillRecommendedAspects(
     Boolean(b),
   );
 
-  const prompt = `You are completing eBay item specifics for a draft awaiting seller review.
+  const prompt = (isGlasses(listing) ? BASIC_FRAME_SHAPE_PROMPT + "Respect the category allowed values: prefer Eckig/Rund/Oval when offered; otherwise choose a visibly supported precise allowed value, never invent a value outside the list.\n" : "") + `You are completing eBay item specifics for a draft awaiting seller review.
 ${imageBlocks.length ? "The photos above show the actual item. Inspect every photo again — tags, labels, stamps, close-ups — for evidence." : ""}
 ITEM DATA (from earlier photo analysis):
 ${JSON.stringify(itemData, null, 1)}

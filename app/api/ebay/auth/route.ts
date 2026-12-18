@@ -27,9 +27,13 @@ async function handlePOST(req: NextRequest) {
   if (denied) return denied;
 
   if(accountsEnabled() && !process.env.SNAPLIST_EBAY_RU_NAME) return NextResponse.json({ok:false,code:"PERSONAL_EBAY_SETUP_REQUIRED",error:currentAccount()?.owner ? "Die persönliche eBay-Verbindung benötigt noch eine eigene eBay-Rückleitungsadresse. Dein gespeicherter Zugang bleibt erhalten." : "Die persönliche eBay-Verbindung ist noch nicht freigeschaltet. Bitte Stefan um Abschluss der eBay-Einrichtung bitten."},{status:503});
+  const body = await req.json().catch(() => null);
+  if (!body || typeof body !== "object" || Array.isArray(body) ||
+      (body.modern !== undefined && typeof body.modern !== "boolean"))
+    return NextResponse.json({ok:false,error:"Ungültige Verbindungsanfrage."},{status:400});
   try {
     const state = ebayState(accountsEnabled() ? currentAccount()!.id : undefined);
-    const url = buildAuthorizeUrl(state);
+    const url = buildAuthorizeUrl(state, body.modern === true);
     const res = NextResponse.json({ ok: true, url });
     setStateCookie(res, state);
     return res;

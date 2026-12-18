@@ -1,3 +1,4 @@
+import { sunglassesShippingPolicy } from "./sunglasses-shipping";
 import { isGlasses } from "@/lib/glasses-rules";
 import {
   FIXED_CONDITION_NOTES,
@@ -110,6 +111,8 @@ export async function submitTradingListing(
     acceptedConditionIds(category, token),
     fetchTradingOptions(token),
   ]);
+  const automaticShipping = await sunglassesShippingPolicy(token, options.sellerName ?? "")([category, secondary], Math.round(price * 100));
+  if (automaticShipping) shipping.fulfillmentPolicyId = automaticShipping.id;
   if (!meta.length || !accepted.size)
     throw new Error("Die Kategorie-Merkmale konnten nicht geprüft werden.");
   if (secondary) {
@@ -236,7 +239,7 @@ export async function submitTradingListing(
   const verifiedDuplicate = await recoverDuplicate(verification);
   if (verifiedDuplicate) return verifiedDuplicate;
   assertTradingSuccess(verification);
-  const warnings = [...materialTitleIssues(listing), ...tradingMessages(verification, "Warning")];
+  const warnings = [...(automaticShipping ? [`Versandprofil automatisch gewählt: ${automaticShipping.name} (Sonnenbrille ab 200 €).`] : []), ...materialTitleIssues(listing), ...tradingMessages(verification, "Warning")];
   const fees = list(verification.Fees?.Fee).map((f) => ({
     name: f.Name || "",
     amount: typeof f.Fee === "string" ? f.Fee : f.Fee?.["#text"] || "0",

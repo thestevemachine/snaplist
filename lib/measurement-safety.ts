@@ -1,10 +1,14 @@
 import {photoMeasurement} from "./measurement-photos";
 import type {ListingResult} from "./types";
-import {lensReference} from "./lens-reference";
+import {lensReference,calculationLensReference} from "./lens-reference";
 const derived=/^(Scheibenhöhe|Glashöhe|Gläserhöhe|Gesamtbreite|Fassungsbreite|Rahmenbreite|Frame Width|Total Frame Width|Lens Height)(?:\s*\(mm\))?$/i;
 // Repair old automatic estimates too. Explicit seller values and clears always win.
 export function measurementSafetyPatch(l:ListingResult):Partial<ListingResult>|undefined {
- if(lensReference(l) && !l.frontMeasurement?.reasons.some(r=>r.startsWith("Referenzprüfung:"))) return;
+ const calculationReference=calculationLensReference(l);
+ const estimatedReference=l.frontMeasurement?.referenceSource==="estimate" && calculationReference?.source==="estimate" &&
+  l.frontMeasurement.referenceMm===calculationReference.mm &&
+  l.frontMeasurement.status!=="unavailable" && Boolean(l.frontMeasurement.observation || l.frontMeasurement.cv?.points);
+ if((lensReference(l) || estimatedReference) && !l.frontMeasurement?.reasons.some(r=>r.startsWith("Referenzprüfung:"))) return;
  const specifics={...l.item_specifics},estimates={...l.estimates},evidence={...l.evidence};let changed=false;
  for(const name of Object.keys(specifics)) if(derived.test(name) && !photoMeasurement(l,/höhe|height/i.test(name)?"lensHeight":"totalWidth") && !l.manual_measurement_fields?.some(k=>derived.test(k) && (/höhe|height/i.test(k)===/höhe|height/i.test(name)))) {
   delete specifics[name];delete estimates[name];delete evidence[name];changed=true;

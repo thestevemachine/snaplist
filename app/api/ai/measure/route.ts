@@ -1,6 +1,6 @@
 import {singlePhotoGeometrySchema} from "@/lib/ai-output-schema";
 import {readMeasurementPhotos} from "@/lib/measurement-photos";
-import {lensReference} from "@/lib/lens-reference";
+import {calculationLensReference as lensReference} from "@/lib/lens-reference";
 import {withAccount} from "@/lib/accounts/server";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";

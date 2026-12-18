@@ -11,6 +11,7 @@ export function manualLensWidth(l:ListingResult,value:string,meta:AspectMeta[]):
  for(const field of meta) if(width.test(field.name)) aspects[field.name]=[];
  mapEyewear(next,aspects,meta,"lensWidth");
  const patch:Partial<ListingResult> = {eyewear:next.eyewear,item_specifics:Object.fromEntries(Object.entries(aspects).map(([k,v])=>[k,v.join(" | ")])),
+  manual_measurement_values:{...Object.fromEntries(Object.entries(l.manual_measurement_values ?? {}).filter(([name])=>!width.test(name))),Glasbreite:value},
   manual_measurement_fields:[...new Set([...(l.manual_measurement_fields ?? []),"Glasbreite",...meta.filter(f=>width.test(f.name)).map(f=>f.name)])],
   evidence:Object.fromEntries(Object.entries(l.evidence ?? {}).filter(([k])=>!width.test(k))),
   estimates:Object.fromEntries(Object.entries(l.estimates ?? {}).filter(([k])=>!width.test(k)))};

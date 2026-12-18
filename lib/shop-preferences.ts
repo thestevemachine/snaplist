@@ -1,3 +1,4 @@
+import { usesEyewearDefaults } from "./listing-mode";
 import {workspaceStorageKey} from "./workspace-scope";
 import { z } from "zod";
 import type { AccountOptions } from "./ebay/publish";
@@ -9,7 +10,7 @@ export const policyFields = [
   ["returns", "returnPolicyId", "Rückgabe"],
   ["locations", "locationKey", "Artikelstandort"],
 ] as const;
-const schema = z.object({
+export const shopPreferencesSchema = z.object({
   version: z.literal(1),
   shipping: z.object({
     fulfillmentPolicyId: z.string().max(100).optional(),
@@ -19,19 +20,22 @@ const schema = z.object({
   }),
   descriptionTemplate: z.string().max(10000),
 });
-export type ShopPreferences = z.infer<typeof schema>;
+export type ShopPreferences = z.infer<typeof shopPreferencesSchema>;
 export const emptyPreferences = (): ShopPreferences => ({
   version: 1,
   shipping: {},
   descriptionTemplate: "",
 });
+const memory = new Map<string, ShopPreferences>();
 const storageKey = (account: string) => workspaceStorageKey(`snaplist-shop-v1:${account}`);
 export function readShopPreferences(account?: string): ShopPreferences {
   if (!account || typeof localStorage === "undefined")
     return emptyPreferences();
-  const raw = localStorage.getItem(storageKey(account));
-  if (!raw) return emptyPreferences();
-  const parsed = schema.safeParse(JSON.parse(raw));
+  let raw: string | null;
+  try { raw = localStorage.getItem(storageKey(account)); }
+  catch { return memory.get(storageKey(account)) ?? emptyPreferences(); }
+  if (!raw) return memory.get(storageKey(account)) ?? emptyPreferences();
+  const parsed = shopPreferencesSchema.safeParse(JSON.parse(raw));
   if (!parsed.success)
     throw new Error(
       "Gespeicherte Vorgaben konnten nicht gelesen werden. Bitte neu speichern.",
@@ -45,9 +49,20 @@ export function saveShopPreferences(
   if (!account) throw new Error("Bitte zuerst das eBay-Konto laden.");
   localStorage.setItem(
     storageKey(account),
-    JSON.stringify(schema.parse(settings)),
+    JSON.stringify(shopPreferencesSchema.parse(settings)),
   );
 }
+
+// Cloud-confirmed settings stay usable even when browser storage is unavailable.
+export function cacheShopPreferences(account: string, settings: ShopPreferences) {
+  const parsed = shopPreferencesSchema.parse(settings);
+  memory.set(storageKey(account), parsed);
+  try { saveShopPreferences(account, parsed); } catch { /* cloud copy is authoritative */ }
+}
+export function hasShopPreferences(settings: ShopPreferences) {
+  return Boolean(settings.descriptionTemplate.trim() || Object.values(settings.shipping).some(Boolean));
+}
+
 export function validPolicyDefaults(
   settings: ShopPreferences,
   options: AccountOptions,
@@ -65,6 +80,16 @@ export function applyShopListing(
   settings: ShopPreferences,
   baseDescription = listing.description,
 ): ListingResult {
+  if (!usesEyewearDefaults(listing)) {
+    const legacyDefault = /^Ungetragen ohne Etui(?:,? ohne Demoscheiben)?$/i.test(listing.condition_notes?.trim() ?? "");
+    return {
+      ...listing,
+      description: baseDescription,
+      condition: legacyDefault ? "GOOD" : listing.condition ?? "GOOD",
+      ebay_condition: legacyDefault ? undefined : listing.ebay_condition,
+      condition_notes: legacyDefault ? "Gebraucht." : listing.condition_notes || "Gebraucht.",
+    };
+  }
   const description = settings.descriptionTemplate.trim()
     ? settings.descriptionTemplate.replace(
         /\{\{(beschreibung|titel)\}\}/g,
@@ -96,7 +121,9 @@ export function applyShopGroup(
     group.postStatus === "posting"
   )
     return group;
-  const base = group.shopBaseDescription ?? group.listing.description;
+  const base = usesEyewearDefaults(group.listing)
+    ? group.shopBaseDescription ?? group.listing.description
+    : group.listing.description;
   const listing = applyShopListing(
     group.listing,
     settings,

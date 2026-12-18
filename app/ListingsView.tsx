@@ -1,10 +1,13 @@
 "use client";
 
 import { useEffect, useRef, useState, Fragment } from "react";
-import { planBatchSkus } from "@/lib/batch-sku";
+import { batchSkuSuggestion, planBatchSkus } from "@/lib/batch-sku";
 import { draftIssues } from "@/lib/client-review";
 import { ListingCard } from "./ListingCard";
-import { downloadFile, listingsToCsv, listingsToJson } from "@/lib/export";
+import { preparePhotoDownload } from "@/lib/batch-download";
+import { zipFiles } from "@/lib/zip-download";
+import { useStableFormViewport } from "@/lib/stable-form-viewport";
+import { downloadBlob, downloadFile, listingsToCsv } from "@/lib/export";
 import {
   loadAccountOptions,
   clearAccountOptions,
@@ -15,6 +18,7 @@ import type { ItemGroup, ListingResult, Photo } from "@/lib/types";
 
 interface ListingsViewProps {
   groups: ItemGroup[];
+  photos: Photo[];
   photoById: (id: string) => Photo | undefined;
   ebayConnected: boolean;
   onGroupEdit: (id: string, patch: Partial<ItemGroup>) => void;
@@ -46,6 +50,44 @@ const editable = (g: ItemGroup) =>
   g.postStatus !== "posted" &&
   g.postStatus !== "posting";
 export function ListingsView(props: ListingsViewProps) {
+  const stableViewport = useStableFormViewport();
+  const [downloading, setDownloading] = useState(false);
+  const [downloadNotice, setDownloadNotice] = useState("");
+  const [preparedPhotos,setPreparedPhotos]=useState<File[] | null>(null);
+  useEffect(()=>setPreparedPhotos(null),[props.photos,props.groups]);
+  async function downloadAll() {
+    if(preparedPhotos) {
+      try {
+        // Called directly from this second click: iOS requires a fresh user gesture.
+        await navigator.share({files:preparedPhotos});
+        setDownloadNotice("Wähle im Teilen-Menü „Bilder sichern“, um die Fotos in Fotos zu speichern.");
+      } catch(error) {
+        if((error as Error).name!=="AbortError")setDownloadNotice("Teilen nicht möglich. Bitte „Fotos als ZIP herunterladen“ verwenden.");
+      }
+      return;
+    }
+    setDownloading(true); setDownloadNotice("Fotos werden gesammelt…");
+    try {
+      const result = await preparePhotoDownload(props.groups, props.photos, undefined, (done,total)=>setDownloadNotice(`${done} von ${total} Fotos vorbereitet`));
+      const files=result.files.map(file=>new File([file.blob],file.name.replaceAll("/","-"),{type:file.blob.type || "image/jpeg"}));
+      const warning=result.missing.length ? ` ${result.missing.length} Fotos sind auf diesem Gerät nicht lesbar.` : "";
+      if(navigator.canShare?.({files})) {
+        setPreparedPhotos(files);
+        setDownloadNotice(`${result.count} Fotos bereit. Jetzt „Fotos in Fotos speichern“ antippen und im Teilen-Menü „Bilder sichern“ wählen.${warning}`);
+      } else {
+        downloadBlob("snaplist-fotos.zip",await zipFiles(result.files));
+        setDownloadNotice(`${result.count} Fotos als ZIP heruntergeladen. Dieser Browser unterstützt das direkte Speichern über das Teilen-Menü nicht.${warning}`);
+      }
+    } catch(error) { setDownloadNotice((error as Error).message); }
+    finally { setDownloading(false); }
+  }
+  async function downloadPreparedZip() {
+    if(!preparedPhotos)return;
+    setDownloading(true);
+    try {downloadBlob("snaplist-fotos.zip",await zipFiles(preparedPhotos.map(file=>({name:file.name,blob:file}))));}
+    catch(error){setDownloadNotice((error as Error).message);}
+    finally{setDownloading(false);}
+  }
   const {
     groups,
     photoById,
@@ -61,6 +103,7 @@ export function ListingsView(props: ListingsViewProps) {
   } = props;
   const [firstSku, setFirstSku] = useState("");
   const [skuMessage, setSkuMessage] = useState("");
+  useEffect(() => setFirstSku(batchSkuSuggestion(groups[0]?.id)), []);
   let skuPreview = "";
   if (firstSku.trim()) {
     try {
@@ -71,7 +114,7 @@ export function ListingsView(props: ListingsViewProps) {
     }
   }
   const [table, setTable] = useState(false);
-  const [allDetails,setAllDetails]=useState<{open:boolean;revision:number}>({open:true,revision:0});
+  const [allDetails,setAllDetails]=useState<{open:boolean;revision:number}>({open:false,revision:0});
   const [filter, setFilter] = useState("all");
   const [page, setPage] = useState(0);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -168,9 +211,10 @@ export function ListingsView(props: ListingsViewProps) {
     />
   );
   return (
-    <section className="panel" aria-labelledby="listings-heading">
+    <section className="panel" aria-labelledby="listings-heading" {...stableViewport}>
       <div className="result-head">
         <h3 id="listings-heading">Deine Angebote</h3>
+        <button type="button" className="btn btn-ghost" disabled={active} onClick={onBack}>← Fotos zuordnen / Brillen trennen</button>
         <span className="badge">
           {done}/{groups.length} Entwürfe erstellt · {ready.length} bereit ·{" "}
           {posted} veröffentlicht
@@ -603,7 +647,7 @@ export function ListingsView(props: ListingsViewProps) {
           disabled={active}
           onClick={onBack}
         >
-          ← Back to items
+          ← Fotos zuordnen / Brillen trennen
         </button>
         <button
           type="button"
@@ -618,18 +662,14 @@ export function ListingsView(props: ListingsViewProps) {
         <button
           type="button"
           className="btn btn-primary"
-          disabled={!done}
-          onClick={() =>
-            downloadFile(
-              "ebay-listings.json",
-              listingsToJson(groups),
-              "application/json",
-            )
-          }
+          disabled={downloading || !props.photos.length}
+          onClick={() => void downloadAll()}
         >
-          ⬇️ Download all ({done})
+          {downloading ? "Fotos werden vorbereitet…" : preparedPhotos ? `Fotos in Fotos speichern (${preparedPhotos.length})` : `⬇️ Nur Fotos speichern (${props.photos.length} Fotos)`}
         </button>
       </div>
+      {preparedPhotos && <button type="button" className="btn" disabled={downloading} onClick={()=>void downloadPreparedZip()}>Fotos als ZIP herunterladen</button>}
+      {downloadNotice && <p role="status">{downloadNotice}</p>}
       <p className="footnote">
         Ready means required fields are filled. Review accuracy before posting.
         Your usual defaults are applied automatically; change them for

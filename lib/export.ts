@@ -59,11 +59,13 @@ export function listingsToJson(groups: ItemGroup[]): string {
 }
 
 export function downloadFile(filename: string, content: string, mime: string) {
-  const blob = new Blob([content], { type: mime });
+  downloadBlob(filename, new Blob([content], { type: mime }));
+}
+export function downloadBlob(filename: string, blob: Blob) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
+  a.href = url; a.download = filename;
+  document.body.appendChild(a); a.click(); a.remove();
+  // Safari needs time to start reading a large local archive.
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }

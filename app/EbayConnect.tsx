@@ -85,11 +85,11 @@ export function EbayConnect() {
     }
   };
 
-  const startConnect = async () => {
+  const startConnect = async (modern = false) => {
     setBusy(true);
     setNotice(null);
     try {
-      const r = await apiPost("/api/ebay/auth", {});
+      const r = await apiPost("/api/ebay/auth", { modern });
       const data = (await r.json()) as {
         ok: boolean;
         url?: string;
@@ -151,6 +151,33 @@ export function EbayConnect() {
     }
   };
 
+  const checkModernAccess = async () => {
+    setBusy(true);
+    setNotice(null);
+    try {
+      const response = await apiPost("/api/ebay/modern-readiness", {});
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || "Zugang nicht bestätigt.");
+      setNotice({ ok: true, msg: result.message });
+    } catch (error) {
+      setNotice({ ok: false, msg: error instanceof Error ? error.message : "Zugang nicht bestätigt." });
+    } finally { setBusy(false); }
+  };
+  const modernControls = status?.connected && (
+    <details className="ebay-modern-access">
+      <summary>eBay-Umstellung 2027</summary>
+      <p>Für die Umstellung benötigt SNAPLIST neue eBay-Berechtigungen. Deine bisherigen Angebote werden dabei nicht verändert.</p>
+      <button type="button" className="btn-ghost" disabled={busy} onClick={checkModernAccess}>
+        {busy ? "Bitte warten…" : "Neuen eBay-Zugang prüfen"}
+      </button>
+      {status?.personalConnectionReady !== false && <button type="button" className="btn-ghost" disabled={busy} onClick={() => startConnect(true)}>
+        Neue eBay-Berechtigungen freigeben
+      </button>}
+      {authorizeUrl && <a href={authorizeUrl} target="_blank" rel="noopener noreferrer">Weiter zu eBay ↗</a>}
+      <p>Die technische Umstellung ist noch nicht abgeschlossen. Ein erfolgreicher Zugangstest bestätigt ausschließlich den Lesezugriff.</p>
+    </details>
+  );
+
   // Stored credentials are used server-side for preparation and Trading calls.
   if (status?.sharedConfigured)
     return (
@@ -167,6 +194,7 @@ export function EbayConnect() {
         >
           {busy ? "Verbindung wird geprüft…" : "eBay.de-Zugang prüfen"}
         </button>
+        {modernControls}
         {notice && (
           <span
             role="status"
@@ -203,7 +231,7 @@ export function EbayConnect() {
           </button>
         </>
       ) : status.accountMode ? (
-        <button type="button" className="btn-primary" onClick={startConnect} disabled={busy}>{busy ? "eBay wird geöffnet…" : "Eigenes eBay-Konto verbinden"}</button>
+        <button type="button" className="btn-primary" onClick={() => startConnect()} disabled={busy}>{busy ? "eBay wird geöffnet…" : "Eigenes eBay-Konto verbinden"}</button>
       ) : (
         <>
           <span className="ebay-label">
@@ -212,7 +240,7 @@ export function EbayConnect() {
           <button
             type="button"
             className="btn-ghost"
-            onClick={startConnect}
+            onClick={() => startConnect()}
             disabled={busy}
           >
             Open eBay ↗
@@ -247,6 +275,7 @@ export function EbayConnect() {
           </div>
         </>
       )}
+      {modernControls}
       {notice && (
         <span className={`ebay-notice${notice.ok ? "" : " err"}`}>
           {notice.msg}
