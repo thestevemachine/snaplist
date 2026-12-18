@@ -294,13 +294,15 @@ it("keeps the two main frame colors instead of collapsing accent colors to Mehrf
   ).toContain("Grün Gold");
 });
 
-it("uses Pilot Oval for supported oval or pilot outlines without adding it to round frames", () => {
-  for(const shape of ["Oval","Pilot"]) {
+it("uses a coarse oval label without inventing Pilot for every oval frame", () => {
+  for(const [shape,expected] of [["Oval","Oval"],["Pilot","Pilot"],["Pilot Oval","Pilot Oval"]]) {
     const l={title:"Brille",description:"",brand:"Test",item_type:"Brille",item_specifics:{Form:shape}};
-    expect(germanGlassesTitle(l,[aspect("Form")])).toContain("Pilot Oval");
+    expect(germanGlassesTitle(l,[aspect("Form")])).toContain(expected);
+    if(shape==="Oval")expect(germanGlassesTitle(l,[aspect("Form")])).not.toContain("Pilot");
   }
   expect(germanGlassesTitle({title:"Brille",description:"",item_specifics:{Form:"Rund"}},[aspect("Form")])).not.toContain("Pilot Oval");
 });
+
 it("adds only listed manufacturing origins, translates Nordic origins and never infers country from a brand",()=>{
  for(const [value,country] of [["Made in Japan","Japan"],["Sweden","Schweden"],["Norway","Norwegen"],["Finland","Finnland"],["Iceland","Island"],["Italy","Italien"],["France","Frankreich"],["Germany","Deutschland"]]) {
   const title=germanGlassesTitle({title:"Brille",description:"",brand:"Test",item_specifics:{Herstellungsland:value}},[]);
