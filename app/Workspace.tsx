@@ -1,4 +1,5 @@
 "use client";
+import { canRegroup, splitDraftGroup } from "@/lib/regroup";
 import {measureLocal} from "@/lib/cv-client";
 import {cvCandidate} from "@/lib/cv-queue";
 import {cvKey,keepCvMeasurement} from "@/lib/cv-measurement";
@@ -617,29 +618,14 @@ export default function Home() {
         group.postStatus === "posting" || group.publicationAttemptSku ||
         (group.cloudBatchId && !group.listing && group.status !== "error") ||
         afterIndex < 0 || afterIndex >= group.photoIds.length - 1) return;
-    const first: ItemGroup = {
-      id: group.id,
-      name: group.name,
-      sku: group.sku,
-      photoIds: group.photoIds.slice(0, afterIndex + 1),
-      status: "idle",
-      shipping: group.shipping,
-      usage: group.usage,
-    };
-    const second: ItemGroup = {
-      id: newId(),
-      name: `${group.name} · Teil 2`,
-      sku: "",
-      photoIds: group.photoIds.slice(afterIndex + 1),
-      status: "idle",
-      shipping: group.shipping,
-    };
-    const next = current.flatMap((item) => item.id === groupId ? [first, second] : [item]);
+    const next = splitDraftGroup(current, groupId, afterIndex, newId());
     groupsRef.current = next;
     setGroups(next);
   };
 
   const movePhoto = (photoId: string, toGroupId: string | "orphans") => {
+    const affected = groupsRef.current.filter(g=>g.photoIds.includes(photoId) || g.id===toGroupId);
+    if(readOnly || queueBusy.current || affected.some(g=>!canRegroup(g) || inFlight.current.has(g.id)))return;
     setGroups((prev) =>
       prev.map((g) => {
         const nextIds =
@@ -682,7 +668,7 @@ export default function Home() {
     fromIndex: number,
     toIndex: number,
   ) => {
-    if (fromIndex === toIndex) return;
+    if (fromIndex === toIndex || readOnly || queueBusy.current || !groupsRef.current.some(g=>g.id===groupId && canRegroup(g) && !inFlight.current.has(g.id))) return;
     setGroups((prev) =>
       prev.map((g) => {
         if (g.id !== groupId) return g;
@@ -710,6 +696,7 @@ export default function Home() {
   const deleteGroup = (groupId: string) =>
     setGroups((prev) => {
       const target = prev.find((g) => g.id === groupId);
+      if(readOnly || queueBusy.current || (target && (!canRegroup(target) || inFlight.current.has(groupId))))return prev;
       if (target && target.photoIds.length > 0) {
         setOrphanIds((o) => [...o, ...target.photoIds]);
       }
@@ -1508,7 +1495,7 @@ export default function Home() {
   return (
     <main className="wrap">
       <div className="save-bar">
-        <p role="status">{saveStatus}</p>
+        <p role="status" className="workspace-save-status">{saveStatus}</p>
         {hasWork && (
           <button
             type="button"
@@ -1767,11 +1754,13 @@ export default function Home() {
           onAddGroup={addGroup}
           onWriteAll={writeAll}
           onBack={() => setStep("upload")}
+          onOpenDrafts={() => setStep("listings")}
         />
       )}
 
       {step === "listings" && (
         <ListingsView
+          photos={photos}
           groups={usableGroups}
           photoById={photoById}
           ebayConnected={ebayConnected}

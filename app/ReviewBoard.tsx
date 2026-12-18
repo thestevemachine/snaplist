@@ -1,5 +1,6 @@
 "use client";
 
+import { canRegroup } from "@/lib/regroup";
 import { useState } from "react";
 import type { ItemGroup, Photo } from "@/lib/types";
 
@@ -16,6 +17,7 @@ interface ReviewBoardProps {
   onAddGroup: () => void;
   onWriteAll: () => void;
   onBack: () => void;
+  onOpenDrafts?: () => void;
 }
 
 function MoveSelect({
@@ -34,11 +36,12 @@ function MoveSelect({
       className="move-select"
       value={currentGroupId}
       aria-label="Foto einem anderen Artikel zuordnen"
+      disabled={groups.some(g=>g.id===currentGroupId && !canRegroup(g))}
       onChange={(e) => onMovePhoto(photoId, e.target.value as string)}
       onClick={(e) => e.stopPropagation()}
     >
       {groups.map((g) => (
-        <option key={g.id} value={g.id}>
+        <option key={g.id} value={g.id} disabled={!canRegroup(g)}>
           {g.name}
         </option>
       ))}
@@ -142,7 +145,7 @@ function PhotoGrid({
           photoById={photoById}
           onMovePhoto={onMovePhoto}
           drag={{
-            draggable: group.photoIds.length > 1,
+            draggable: !splitDisabled && canRegroup(group) && group.photoIds.length > 1,
             isCover: i === 0,
             dragging: dragIndex === i,
             dropTarget:
@@ -187,10 +190,12 @@ export function ReviewBoard({
   onAddGroup,
   onWriteAll,
   onBack,
+  onOpenDrafts,
 }: ReviewBoardProps) {
   const totalPhotos =
     groups.reduce((n, g) => n + g.photoIds.length, 0) + orphanIds.length;
   const usableGroups = groups.filter((g) => g.photoIds.length > 0);
+  const pending = usableGroups.filter(g=>!g.cloudBatchId && (g.status==="idle" || g.status==="error"));
 
   return (
     <section className="panel" aria-labelledby="review-heading">
@@ -202,7 +207,7 @@ export function ReviewBoard({
         Prüfe die Zuordnung. Du kannst Artikel umbenennen und Fotos neu
         anordnen. Das erste Foto wird das eBay-Titelbild. Über das Menü unter
         einem Foto kannst du es einem anderen Artikel zuordnen. Erstelle
-        anschließend die Entwürfe. „Danach trennen“ teilt die Fotos dauerhaft in zwei Artikel.
+        anschließend die Entwürfe. „Danach trennen“ teilt die Fotos in zwei Artikel. Nur die beiden betroffenen Entwürfe werden anschließend neu erstellt; andere Entwürfe bleiben erhalten. Die zweite Brille braucht eine eigene SKU.
       </p>
 
       <div className="board">
@@ -214,12 +219,14 @@ export function ReviewBoard({
                 className="board-name"
                 value={group.name}
                 aria-label="Artikelname"
+                disabled={!canRegroup(group)}
                 onChange={(e) => onRename(group.id, e.target.value)}
               />
               <button
                 type="button"
                 className="btn-ghost danger"
                 aria-label={`Delete ${group.name}`}
+                disabled={!canRegroup(group)}
                 onClick={() => onDeleteGroup(group.id)}
               >
                 Delete
@@ -271,6 +278,7 @@ export function ReviewBoard({
       )}
 
       <div className="result-actions">
+        {onOpenDrafts && <button type="button" className="btn btn-ghost" onClick={onOpenDrafts}>Zurück zu den Entwürfen</button>}
         <button type="button" className="btn btn-ghost" onClick={onBack}>
           ← Zurück zu den Fotos
         </button>
@@ -281,9 +289,9 @@ export function ReviewBoard({
           type="button"
           className="btn btn-primary"
           onClick={onWriteAll}
-          disabled={usableGroups.length === 0}
+          disabled={usableGroups.length === 0 || splitDisabled}
         >
-          ✍️ {usableGroups.length} Entwürfe erstellen
+          ✍️ {pending.length ? `${pending.length} fehlende Entwürfe erstellen` : "Vorhandene Entwürfe öffnen"}
         </button>
       </div>
     </section>

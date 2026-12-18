@@ -2751,3 +2751,10 @@ html {
 .storytelling-controls textarea { width: 100%; min-width: 0; box-sizing: border-box; }
 .storytelling-controls small { line-height: 1.5; color: var(--muted, #6b6259); }
 .storytelling-controls button { justify-self: start; max-width: 100%; white-space: normal; }
+
+/* Keep autosave messages from changing the page height on every keystroke. */
+.workspace-save-status { min-block-size: 3em; line-height: 1.5; margin-block: 0; }
+@media (max-width: 900px) and (pointer: coarse) {
+  .wrap input:not([type="checkbox"]):not([type="radio"]),
+  .wrap select, .wrap textarea { font-size: 16px; }
+}

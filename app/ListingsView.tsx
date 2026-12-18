@@ -4,7 +4,9 @@ import { useEffect, useRef, useState, Fragment } from "react";
 import { batchSkuSuggestion, planBatchSkus } from "@/lib/batch-sku";
 import { draftIssues } from "@/lib/client-review";
 import { ListingCard } from "./ListingCard";
-import { downloadFile, listingsToCsv, listingsToJson } from "@/lib/export";
+import { batchDownload } from "@/lib/batch-download";
+import { useStableFormViewport } from "@/lib/stable-form-viewport";
+import { downloadBlob, downloadFile, listingsToCsv } from "@/lib/export";
 import {
   loadAccountOptions,
   clearAccountOptions,
@@ -15,6 +17,7 @@ import type { ItemGroup, ListingResult, Photo } from "@/lib/types";
 
 interface ListingsViewProps {
   groups: ItemGroup[];
+  photos: Photo[];
   photoById: (id: string) => Photo | undefined;
   ebayConnected: boolean;
   onGroupEdit: (id: string, patch: Partial<ItemGroup>) => void;
@@ -46,6 +49,18 @@ const editable = (g: ItemGroup) =>
   g.postStatus !== "posted" &&
   g.postStatus !== "posting";
 export function ListingsView(props: ListingsViewProps) {
+  const stableViewport = useStableFormViewport();
+  const [downloading, setDownloading] = useState(false);
+  const [downloadNotice, setDownloadNotice] = useState("");
+  async function downloadAll() {
+    setDownloading(true); setDownloadNotice("Fotos werden gesammelt…");
+    try {
+      const result = await batchDownload(props.groups, props.photos, undefined, (done,total)=>setDownloadNotice(`${done} von ${total} Fotos vorbereitet`));
+      downloadBlob("snaplist-fotos-und-entwuerfe.zip", result.blob);
+      setDownloadNotice(`${result.count} Fotos als ZIP heruntergeladen.${result.missing.length ? ` ${result.missing.length} nicht lesbare Fotos sind im ZIP vermerkt.` : ""}`);
+    } catch(error) { setDownloadNotice((error as Error).message); }
+    finally { setDownloading(false); }
+  }
   const {
     groups,
     photoById,
@@ -169,10 +184,10 @@ export function ListingsView(props: ListingsViewProps) {
     />
   );
   return (
-    <section className="panel" aria-labelledby="listings-heading">
+    <section className="panel" aria-labelledby="listings-heading" {...stableViewport}>
       <div className="result-head">
         <h3 id="listings-heading">Deine Angebote</h3>
-        <button type="button" className="btn btn-ghost" disabled={active} onClick={onBack}>← Zur Bilderansicht</button>
+        <button type="button" className="btn btn-ghost" disabled={active} onClick={onBack}>← Fotos zuordnen / Brillen trennen</button>
         <span className="badge">
           {done}/{groups.length} Entwürfe erstellt · {ready.length} bereit ·{" "}
           {posted} veröffentlicht
@@ -605,7 +620,7 @@ export function ListingsView(props: ListingsViewProps) {
           disabled={active}
           onClick={onBack}
         >
-          ← Zur Bilderansicht
+          ← Fotos zuordnen / Brillen trennen
         </button>
         <button
           type="button"
@@ -620,18 +635,13 @@ export function ListingsView(props: ListingsViewProps) {
         <button
           type="button"
           className="btn btn-primary"
-          disabled={!done}
-          onClick={() =>
-            downloadFile(
-              "ebay-listings.json",
-              listingsToJson(groups),
-              "application/json",
-            )
-          }
+          disabled={downloading || !props.photos.length}
+          onClick={() => void downloadAll()}
         >
-          ⬇️ Download all ({done})
+          {downloading ? "Fotos werden gebündelt…" : `⬇️ Alle Fotos und Entwürfe herunterladen (${props.photos.length} Fotos)`}
         </button>
       </div>
+      {downloadNotice && <p role="status">{downloadNotice}</p>}
       <p className="footnote">
         Ready means required fields are filled. Review accuracy before posting.
         Your usual defaults are applied automatically; change them for

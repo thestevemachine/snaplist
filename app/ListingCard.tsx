@@ -1,4 +1,5 @@
 "use client";
+import { sizeTextarea } from "@/lib/stable-form-viewport";
 import { StorytellingControls } from "./StorytellingControls";
 import { usesEyewearDefaults } from "@/lib/listing-mode";
 import {EyewearMeasurements} from "./EyewearMeasurements";
@@ -132,8 +133,7 @@ export function ListingCard({
     const resize = () => {
       const element = titleRef.current;
       if (!element) return;
-      element.style.height = "auto";
-      element.style.height = `${element.scrollHeight + 4}px`;
+      sizeTextarea(element);
     };
     resize();
     window.addEventListener("resize", resize);
