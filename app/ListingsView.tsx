@@ -4,7 +4,8 @@ import { useEffect, useRef, useState, Fragment } from "react";
 import { batchSkuSuggestion, planBatchSkus } from "@/lib/batch-sku";
 import { draftIssues } from "@/lib/client-review";
 import { ListingCard } from "./ListingCard";
-import { batchDownload } from "@/lib/batch-download";
+import { preparePhotoDownload } from "@/lib/batch-download";
+import { zipFiles } from "@/lib/zip-download";
 import { useStableFormViewport } from "@/lib/stable-form-viewport";
 import { downloadBlob, downloadFile, listingsToCsv } from "@/lib/export";
 import {
@@ -52,14 +53,40 @@ export function ListingsView(props: ListingsViewProps) {
   const stableViewport = useStableFormViewport();
   const [downloading, setDownloading] = useState(false);
   const [downloadNotice, setDownloadNotice] = useState("");
+  const [preparedPhotos,setPreparedPhotos]=useState<File[] | null>(null);
+  useEffect(()=>setPreparedPhotos(null),[props.photos,props.groups]);
   async function downloadAll() {
+    if(preparedPhotos) {
+      try {
+        // Called directly from this second click: iOS requires a fresh user gesture.
+        await navigator.share({files:preparedPhotos});
+        setDownloadNotice("Wähle im Teilen-Menü „Bilder sichern“, um die Fotos in Fotos zu speichern.");
+      } catch(error) {
+        if((error as Error).name!=="AbortError")setDownloadNotice("Teilen nicht möglich. Bitte „Fotos als ZIP herunterladen“ verwenden.");
+      }
+      return;
+    }
     setDownloading(true); setDownloadNotice("Fotos werden gesammelt…");
     try {
-      const result = await batchDownload(props.groups, props.photos, undefined, (done,total)=>setDownloadNotice(`${done} von ${total} Fotos vorbereitet`));
-      downloadBlob("snaplist-fotos-und-entwuerfe.zip", result.blob);
-      setDownloadNotice(`${result.count} Fotos als ZIP heruntergeladen.${result.missing.length ? ` ${result.missing.length} nicht lesbare Fotos sind im ZIP vermerkt.` : ""}`);
+      const result = await preparePhotoDownload(props.groups, props.photos, undefined, (done,total)=>setDownloadNotice(`${done} von ${total} Fotos vorbereitet`));
+      const files=result.files.map(file=>new File([file.blob],file.name.replaceAll("/","-"),{type:file.blob.type || "image/jpeg"}));
+      const warning=result.missing.length ? ` ${result.missing.length} Fotos sind auf diesem Gerät nicht lesbar.` : "";
+      if(navigator.canShare?.({files})) {
+        setPreparedPhotos(files);
+        setDownloadNotice(`${result.count} Fotos bereit. Jetzt „Fotos in Fotos speichern“ antippen und im Teilen-Menü „Bilder sichern“ wählen.${warning}`);
+      } else {
+        downloadBlob("snaplist-fotos.zip",await zipFiles(result.files));
+        setDownloadNotice(`${result.count} Fotos als ZIP heruntergeladen. Dieser Browser unterstützt das direkte Speichern über das Teilen-Menü nicht.${warning}`);
+      }
     } catch(error) { setDownloadNotice((error as Error).message); }
     finally { setDownloading(false); }
+  }
+  async function downloadPreparedZip() {
+    if(!preparedPhotos)return;
+    setDownloading(true);
+    try {downloadBlob("snaplist-fotos.zip",await zipFiles(preparedPhotos.map(file=>({name:file.name,blob:file}))));}
+    catch(error){setDownloadNotice((error as Error).message);}
+    finally{setDownloading(false);}
   }
   const {
     groups,
@@ -638,9 +665,10 @@ export function ListingsView(props: ListingsViewProps) {
           disabled={downloading || !props.photos.length}
           onClick={() => void downloadAll()}
         >
-          {downloading ? "Fotos werden gebündelt…" : `⬇️ Alle Fotos und Entwürfe herunterladen (${props.photos.length} Fotos)`}
+          {downloading ? "Fotos werden vorbereitet…" : preparedPhotos ? `Fotos in Fotos speichern (${preparedPhotos.length})` : `⬇️ Nur Fotos speichern (${props.photos.length} Fotos)`}
         </button>
       </div>
+      {preparedPhotos && <button type="button" className="btn" disabled={downloading} onClick={()=>void downloadPreparedZip()}>Fotos als ZIP herunterladen</button>}
       {downloadNotice && <p role="status">{downloadNotice}</p>}
       <p className="footnote">
         Ready means required fields are filled. Review accuracy before posting.

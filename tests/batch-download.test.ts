@@ -18,13 +18,13 @@ it("downloads original assets, all group photos, and unassigned photos in one va
  expect(files["001-65-23629/001.png"]).toBe("original full size");
  expect(files["001-65-23629/002.jpg"]).toBe("abc");
  expect(files["Weitere-Fotos/003.jpg"]).toBe("abc");
- expect(JSON.parse(files["ebay-listings.json"])[0].sku).toBe("65-23629");
- expect(files["ebay-listings.csv"]).toContain("My description");
+ expect(Object.keys(files)).toHaveLength(3);
+ expect(Object.keys(files).every(name=>/\.(png|jpg)$/.test(name))).toBe(true);
 });
 it("falls back to available local images and reports inaccessible photos",async()=>{
  const result=await batchDownload([{...group,sku:"../../invalid",photoIds:["a","missing"]}],[photo("a")],async()=>{throw Error("blocked")});
  expect(result.count).toBe(1);expect(result.missing).toEqual(["missing"]);
- const files=await unzip(result.blob);expect(files["Fehlende-Fotos.txt"]).toContain("missing");
+ const files=await unzip(result.blob);expect(Object.keys(files)).toHaveLength(1);
  expect(Object.keys(files).some(n=>n.includes("../"))).toBe(false);
 });
 it("never reports a successful photo export when none of the photos is available",async()=>{

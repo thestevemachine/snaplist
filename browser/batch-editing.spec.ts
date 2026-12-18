@@ -25,8 +25,8 @@ async function seed(page:Page){
 }
 test('downloads a ZIP of every photo rather than only JSON',async({page})=>{
  await seed(page);
- const waiting=page.waitForEvent('download');await page.getByRole('button',{name:/Alle Fotos und Entwürfe herunterladen/}).click();
- const download=await waiting;expect(download.suggestedFilename()).toBe('snaplist-fotos-und-entwuerfe.zip');
+ const waiting=page.waitForEvent('download');await page.getByRole('button',{name:/Nur Fotos speichern/}).click();
+ const download=await waiting;expect(download.suggestedFilename()).toBe('snaplist-fotos.zip');
  await expect(page.getByRole('status').filter({hasText:'5 Fotos als ZIP'})).toBeVisible();
 });
 test('keeps focus and screen position stable while editing and saving',async({page})=>{
@@ -99,4 +99,23 @@ test('splits unclear photos, confirms each unit, and creates exactly one draft p
   const db=await new Promise<IDBDatabase>(resolve=>{const r=indexedDB.open('listing-writer-drafts');r.onsuccess=()=>resolve(r.result)});
   const r=db.transaction('workspace').objectStore('workspace').get('current');return await new Promise<any>(resolve=>r.onsuccess=()=>{db.close();resolve({photos:r.result.photos.length,orphans:r.result.orphanIds.length,ids:r.result.groups.flatMap((g:any)=>g.photoIds)})});
  });expect(count.photos).toBe(5);expect(count.orphans).toBe(0);expect(new Set(count.ids).size).toBe(5);
+});
+
+test('shares only actual image files from a fresh click for saving to Photos',async({page})=>{
+ await page.addInitScript(()=>{
+  Object.defineProperty(navigator,'canShare',{value:(data:ShareData)=>!!data.files?.every(file=>file.type.startsWith('image/'))});
+  Object.defineProperty(navigator,'share',{value:async(data:ShareData)=>{
+   (window as any).__sharedPhotos={active:navigator.userActivation.isActive,files:data.files?.map(file=>({name:file.name,type:file.type,size:file.size}))};
+  }});
+ });
+ await seed(page);
+ await page.getByRole('button',{name:/Nur Fotos speichern/}).click();
+ const ready=page.getByRole('button',{name:'Fotos in Fotos speichern (5)',exact:true});
+ await expect(ready).toBeVisible();
+ expect(await page.evaluate(()=>(window as any).__sharedPhotos)).toBeUndefined();
+ await ready.click();
+ const shared=await page.evaluate(()=>(window as any).__sharedPhotos);
+ expect(shared.active).toBe(true);expect(shared.files).toHaveLength(5);
+ expect(shared.files.every((file:any)=>file.type==='image/png'&&file.size>0&&file.name.endsWith('.png'))).toBe(true);
+ await expect(page.getByRole('status').filter({hasText:'Bilder sichern'})).toBeVisible();
 });

@@ -1,6 +1,8 @@
 # Fotos herunterladen und Entwürfe nachträglich trennen
 
-„Alle Fotos und Entwürfe herunterladen“ erzeugt lokal eine ZIP-Datei mit den verfügbaren Originalfotos, andernfalls dem bestmöglichen lokal vorhandenen Bild. Die Zuordnung zu Artikeln und die Bildreihenfolge bleiben über Ordner mit SKU erhalten. Nicht zugeordnete Bilder stehen in „Weitere-Fotos“. CSV und JSON ergänzen das Archiv. Nicht lesbare Bilder werden sichtbar gemeldet und im Archiv aufgelistet. Es werden keine Bilder nach Supabase hochgeladen und keine Originale gelöscht.
+„Nur Fotos speichern“ bereitet ausschließlich Bilddateien vor: vorhandene Originalfotos, andernfalls das bestmögliche lokal vorhandene Bild. Unterstützt der Browser das Teilen von Dateien, öffnet ein zweiter bewusster Klick auf „Fotos in Fotos speichern“ das native Teilen-Menü. Auf dem iPhone dort „Bilder sichern“ wählen. Der zweite Klick erhält die vom Browser verlangte Nutzeraktivierung; nach asynchronem Lesen der Fotos darf sie nicht vorausgesetzt werden. Abbrechen verändert keine Fotos. Die App kann den tatsächlichen Speichervorgang in der Fotos-App nicht bestätigen.
+
+Ohne Datei-Teilen wird eine ZIP-Datei ausschließlich mit Bildern heruntergeladen. Auch bei verfügbarem Teilen bleibt ein ZIP-Ersatzbutton sichtbar. SKU-Ordner bzw. Dateinamen erhalten die Zuordnung; CSV, JSON und andere Begleitdateien sind nicht enthalten. Nicht lesbare Bilder werden in der App gemeldet. Keine Fotos werden hochgeladen oder gelöscht.
 
 Die Fotozuordnung ist aus der Entwurfsansicht über „Fotos zuordnen / Brillen trennen“ erreichbar. „Danach trennen“ setzt ausschließlich die beiden geänderten Artikel auf neue Analyse. Andere Entwürfe, deren manuelle Änderungen und sämtliche Fotos bleiben erhalten. „Fehlende Entwürfe erstellen“ bearbeitet nur die noch offenen Artikel. Die neue zweite Brille braucht eine eigene SKU. Zurück zu den Entwürfen wechselt die Ansicht ohne Neuanalyse.
 

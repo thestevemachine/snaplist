@@ -1,6 +1,5 @@
 import type { ItemGroup, Photo } from "./types";
 import { loadPhoto } from "./draft-store";
-import { listingsToCsv, listingsToJson } from "./export";
 import { zipFiles, type ZipFile } from "./zip-download";
 const clean = (value:string) => value.replace(/[^\p{L}\p{N}._ -]/gu,"_").replace(/^\.+/,"").trim().slice(0,70) || "Artikel";
 function imageBlob(photo:Photo):Blob|undefined {
@@ -18,7 +17,7 @@ function extension(blob:Blob,photo:Photo) {
   if(named)return named;
   return ({"image/jpeg":"jpg","image/png":"png","image/heic":"heic","image/heif":"heif","image/webp":"webp","image/avif":"avif","image/gif":"gif","image/tiff":"tiff"} as Record<string,string>)[blob.type || photo.mediaType] || "jpg";
 }
-export async function batchDownload(groups:ItemGroup[],photos:Photo[],read=loadPhoto,progress?:(done:number,total:number)=>void) {
+export async function preparePhotoDownload(groups:ItemGroup[],photos:Photo[],read=loadPhoto,progress?:(done:number,total:number)=>void) {
   const all=new Map(photos.map(photo=>[photo.id,photo]));
   for(const group of groups)for(const id of group.photoIds)if(!all.has(id))all.set(id,undefined as unknown as Photo);
   const folders=new Map<string,string>();
@@ -38,8 +37,9 @@ export async function batchDownload(groups:ItemGroup[],photos:Photo[],read=loadP
     processed++; progress?.(processed,all.size);
   }
   if(!count)throw Error("Keine Bilddateien verfügbar. Bitte den Tab offen lassen und die Fotos prüfen.");
-  files.push({name:"ebay-listings.json",blob:new Blob([listingsToJson(groups)],{type:"application/json"})},
-    {name:"ebay-listings.csv",blob:new Blob(["\ufeff"+listingsToCsv(groups)],{type:"text/csv;charset=utf-8"})});
-  if(missing.length)files.push({name:"Fehlende-Fotos.txt",blob:new Blob(["Diese Fotos waren auf diesem Gerät nicht mehr lesbar:\n"+missing.join("\n")])});
-  return {blob:await zipFiles(files),count,missing};
+  return {files,count,missing};
+}
+export async function batchDownload(...args:Parameters<typeof preparePhotoDownload>) {
+  const result=await preparePhotoDownload(...args);
+  return {...result,blob:await zipFiles(result.files)};
 }
