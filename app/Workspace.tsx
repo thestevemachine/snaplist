@@ -788,7 +788,7 @@ export default function Home() {
           );
           throw new Error(data.error || "Could not write this listing.");
         }
-        const shopOptions = await loadAccountOptions().catch(() => undefined);
+        const shopOptions = await loadAccountOptions();
         const shop = readShopPreferences(shopOptions?.sellerKey);
         const baseDescription = data.listing.description;
         data.listing = withSunglassesWidth(applyShopListing(data.listing, shop));

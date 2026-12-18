@@ -1,5 +1,6 @@
 "use client";
 import type { AccountOptions } from "./ebay/publish";
+import { restoreShopPreferences } from "./shop-preferences-client";
 import { apiPost } from "./api-client";
 
 let cached: { value: AccountOptions; expires: number } | undefined;
@@ -23,6 +24,7 @@ export function loadAccountOptions(refresh = false): Promise<AccountOptions> {
       throw new Error(data.error || "Could not load eBay policies.");
     if (epoch !== generation)
       throw new Error("eBay connection changed. Reload policies.");
+    await restoreShopPreferences(data.options, () => epoch === generation);
     cached = { value: data.options, expires: Date.now() + 5 * 60_000 };
     return data.options as AccountOptions;
   })();

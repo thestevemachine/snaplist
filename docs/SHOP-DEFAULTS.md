@@ -1,6 +1,10 @@
 # Shop- und Batch-Vorgaben
 
-Die Einstellungen werden unter einem Hash des verbundenen eBay.de-Benutzernamens in localStorage gespeichert. Sie gelten für zukünftige lokale Entwürfe in diesem Browser. Es gibt noch keine geräteübergreifende Synchronisierung oder Mehrbenutzer-Anmeldung. Die Website verwendet weiterhin den konfigurierten Verkäuferzugang; ein eigenes Profil ersetzt keinen eigenen OAuth-Zugang.
+Beschreibungsvorlage und Rahmenbedingungen werden im angemeldeten Snaplist-Konto gespeichert, getrennt nach eBay-Verkäufer (Hash des bestätigten eBay.de-Benutzernamens). Andere Geräte laden diese Kontokopie automatisch über die bestehende Kontovorlagen-Abfrage. Die Browser-Kopie bleibt als lokale Arbeitskopie erhalten. Existiert noch keine Kontokopie, werden vorhandene Browser-Vorgaben einmalig übernommen; ein anderer Browser überschreibt vorhandene Kontovorgaben dabei nicht.
+
+Die Tabelle `snaplist_shop_preferences` enthält nur kleine Einstellungsdokumente, keine Fotos oder Entwürfe. RLS ist aktiviert; Browserrollen haben keine Tabellenrechte. Der authentifizierte Server verwendet immer die aktuelle Snaplist-Konto-ID und den direkt bei eBay bestätigten Verkäufer. Speichern validiert die Richtlinien gegen dessen aktuelle eBay-Vorlagen. Ein Datenbankfehler wird nicht als leere Einstellung behandelt. Kontovorlagen und Defaults werden pro Verbindung gemeinsam für fünf Minuten zwischengespeichert, nicht pro Foto erneut geladen.
+
+„Als Standard für künftige Batches speichern“ bestätigt erst nach erfolgreicher Serverspeicherung und Rücklesen. Fotos und vorhandene Karten werden dabei nicht verändert. Aktuelle Karten werden weiterhin nur über die gesonderte Batch-Anwendung angepasst.
 
 Unter „Shop- und Batch-Vorgaben“ das Konto laden, Versand/Zahlung/Rückgabe/Artikelstandort auswählen (oder aus einer vorhandenen Karte übernehmen) und speichern. Nur IDs aus den aktuell geladenen Kontovorlagen werden übernommen. Entfernte Vorlagen müssen neu gewählt werden. Die echte Übertragung prüft die IDs erneut.
 

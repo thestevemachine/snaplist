@@ -858,6 +858,8 @@ export interface AccountSetup {
 }
 
 export interface AccountOptions {
+  shopPreferences?: import("../shop-preferences").ShopPreferences | null;
+  shopPreferencesUnavailable?: boolean;
   sellerKey?: string;
   sellerName?: string;
   fulfillment: { id: string; name: string }[];
